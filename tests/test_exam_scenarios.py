@@ -271,11 +271,15 @@ class MoreFileRoutes(unittest.TestCase):
                     response=await c.get("/knowledge",params={"source":"demo","q":q})
                     body=response.text.split('id="search-results"',1)[1]
                     self.assertIn(want,body)
-                    self.assertIn("searchForm.addEventListener",body)
-                    self.assertIn("root.replaceWith(next)",body)
+                    self.assertIn('<script type="module" src="/assets/knowledge.js">',body)
                     if "交接" in q:
                         self.assertIn("15 分鐘",body)
                         self.assertIn("30 分鐘",body)
+                asset=await c.get("/assets/knowledge.js")
+                self.assertEqual(asset.status_code,200)
+                self.assertIn("text/javascript",asset.headers["content-type"])
+                self.assertIn("searchForm.addEventListener",asset.text)
+                self.assertIn("root.replaceWith(replacement)",asset.text)
                 self.assertIn("計算與驗證",(await c.get("/agent?line=L1")).text)
                 for path in ("/","/knowledge","/extract","/agent","/integration","/guide"):
                     self.assertEqual((await c.get(path)).status_code,200)
