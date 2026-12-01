@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {accessSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {accessSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -81,6 +81,18 @@ try {
   }
   const screenshot=async name=>writeFileSync(join(evidence,name+'.png'),
     Buffer.from((await cmd('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  const downloads=join(temp,'downloads');
+  mkdirSync(downloads);
+  await cmd('Page.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
+  async function download(selector, pattern) {
+    const seen=new Set(readdirSync(downloads));
+    await run(`document.querySelector(${JSON.stringify(selector)}).click()`);
+    const file=await until(()=>readdirSync(downloads).find(n=>!seen.has(n)&&pattern.test(n)),'complete browser download '+selector);
+    const content=readFileSync(join(downloads,file),'utf8');
+    rmSync(join(downloads,file));
+
+    return {file,content};
+  }
   await cmd('Page.navigate',{url:base+'/knowledge?source=local&mode=bm25'});
   await until(()=>run("document.readyState==='complete' && location.pathname==='/knowledge' && !!document.querySelector('#local-upload button')"),'upload page');
   await until(async ()=>{
@@ -136,6 +148,7 @@ try {
   }
   writes.agentAmountLayout='Grouped monetary answer uses the result pane at 1365 and 390px';
   const mobile = [];
+  const inventory = [];
   const mobileRoutes = ['/workspace','/knowledge?source=local&mode=bm25','/analysis','/agent','/','/extract','/models','/integration','/guide'];
   for (const width of [320,390,430]) {
     await cmd('Emulation.setDeviceMetricsOverride',{width,height:850,deviceScaleFactor:1,mobile:true});
@@ -155,9 +168,17 @@ try {
           overflowing:[...document.querySelectorAll('main *')].filter(el=>el.getBoundingClientRect().right>root.clientWidth+1 && !el.closest('table,pre')).slice(0,8).map(el=>el.tagName+'.'+el.className)};
       })()`);
       mobile.push({route, requested:width, ...state});
+      if(width===390) {
+        inventory.push({route,controls:await run(`[...document.querySelectorAll('main input:not([type=hidden]),main select,main button,main textarea:not([hidden]),main summary,main a[href]')].map(e=>({
+          tag:e.tagName,id:e.id,name:e.name||'',kind:e.type||'',label:(e.labels?.[0]?.textContent||e.textContent||e.getAttribute('aria-label')||'').trim().replace(/\\s+/g,' ').slice(0,120),
+          enabled:!e.matches(':disabled'), visible:e.getClientRects().length>0
+        }))`)});
+        if(!cloudFixture&&!modelFixture) await screenshot('route-390-'+(expected.pathname.slice(1)||'manufacturing'));
+      }
     }
   }
   writes.mobile=mobile;
+  writes.initialControlInventory=inventory;
   assert.deepEqual(mobile.filter(r=>r.viewport!==r.width || r.viewport!==r.requested || r.forms.length || r.nav.some(([height,right])=>height<44 || right>r.viewport+1))
     .map(({route,viewport,width,overflowing,forms,nav})=>({route,viewport,width,overflowing,forms,nav})), [], 'Mobile layout must fit and primary navigation needs 44px touch targets');
   // Use actual emulated touch events, not programmatic clicks, for mobile controls.
@@ -238,6 +259,14 @@ try {
     assert.equal(row.valueLines,1,'320px calculation percentage should remain one line');
     await screenshot('mobile-calculation');
     writes.mobileCalculation=row;
+    if(!cloudFixture) {
+      const data=await download('#planned-output a[href*="download=true"]:not([href*="format=html"])',/\.json$/);
+      const html=await download('#planned-output a[href*="format=html"]',/\.html$/);
+      assert.match(JSON.stringify(JSON.parse(data.content)),/TWD/);
+      assert.match(html.content,/40\.00%/);
+      writes.calculationDownloads={json:data.file,html:html.file,expected:'TWD and 40.00%'};
+    }
+
   }
   if (!cloudFixture && !modelFixture) {
     await cmd('Emulation.setDeviceMetricsOverride',{width:390,height:850,deviceScaleFactor:1,mobile:true});
@@ -253,6 +282,11 @@ try {
     await run("document.querySelector('#fields').value='Asset,Status,Owner'");
     await tap('#fields + button');
     await until(()=>run("new URL(location.href).searchParams.get('fields')==='Asset,Status,Owner' && [...document.querySelectorAll('#extract-work-area .cards article strong')].map(x=>x.textContent).join('|')==='PDF-200|Ready|文件未提供'"),'extract PDF fields via form');
+    const extractJson=await download('#extract-work-area a[href*="download=true"]',/\.json$/);
+    const extractPayload=JSON.stringify(JSON.parse(extractJson.content));
+    assert.match(extractPayload,/PDF-200/);
+    assert.match(extractPayload,/Ready/);
+    writes.extractDownload={file:extractJson.file,expected:'PDF-200 and Ready'};
     await cmd('Page.navigate',{url:base+'/integration'});
     await until(()=>run("document.readyState==='complete' && !!document.querySelector('#api-prefs')"),'local settings');
     await run("document.querySelector('#api-chat_url').value='https://example.invalid/not-a-provider';document.querySelector('#api-chat_model').value='fixture'");
@@ -269,6 +303,34 @@ try {
       f.querySelector('[name=metric][value=sum]').checked=true; f.elements.value.value='金額'; f.elements.group.value='類別'; f.elements.unit.value='幣別';`);
     await tap('.formula-form button');
     await until(()=>run("new URL(location.href).searchParams.get('metric')==='sum' && document.querySelector('#universal-result').innerText.includes('1550') && document.querySelector('#universal-result').innerText.includes('TWD')"),'analysis selects value and unit, computes expected result');
+    const analysisDownload=await download('#universal-result a[href*="download=true"]',/\.json$/);
+    const analysisPayload=JSON.stringify(JSON.parse(analysisDownload.content));
+    assert.match(analysisPayload,/1550/);
+    assert.match(analysisPayload,/TWD/);
+    await cmd('Page.navigate',{url:base+'/agent?source=demo&model=bm25&q='+encodeURIComponent('PDF-200 ALARM-931')});
+    await until(()=>run("document.readyState==='complete' && !!document.querySelector('#agent-download-json')"),'Agent report actions');
+    const agentJson=await download('#agent-download-json',/\.json$/);
+    const agentHtml=await download('a[href*="/api/workspace/report.html"]',/\.html$/);
+    assert.match(JSON.stringify(JSON.parse(agentJson.content)),/PDF-200/);
+    assert.match(agentHtml.content,/PDF-200/);
+    assert.match(agentHtml.content,/<(?:!doctype html|html)/i);
+    writes.agentAndAnalysisDownloads={analysis:analysisDownload.file,agentJSON:agentJson.file,agentHTML:agentHtml.file};
+    await cmd('Page.navigate',{url:base+'/integration'});
+    await until(()=>run("document.readyState==='complete' && !!document.querySelector('#workspace-api-form')"),'API playground');
+    await run("const f=document.querySelector('#workspace-api-form');f.elements.source.value='demo';f.elements.q.value='PDF-200 ALARM-931'");
+    await tap('#workspace-api-form button');
+    await until(()=>run("document.querySelector('#workspace-api-message').textContent.includes('HTTP 200') && document.querySelector('#workspace-api-result').textContent.includes('PDF-200') && !document.querySelector('#workspace-api-actions').hidden"),'API playground returns evidence');
+    const apiJson=await download('#workspace-api-download',/\.json$/);
+    assert.match(JSON.stringify(JSON.parse(apiJson.content)),/PDF-200/);
+    await cmd('Network.enable');
+    await cmd('Network.setBlockedURLs',{urls:['*/api/workspace/query?*']});
+    try {
+      await tap('#workspace-api-form button');
+      await until(()=>run("document.querySelector('#workspace-api-message').textContent==='無法連上本機 API。' && document.querySelector('#workspace-api-actions').hidden && !document.querySelector('#workspace-api-form button').disabled"),'API disconnect clears stale actions and restores submit');
+    } finally {
+      await cmd('Network.setBlockedURLs',{urls:[]});
+    }
+    writes.apiOperation={download:apiJson.file,success:'HTTP 200 with PDF-200 evidence',disconnected:'actions hidden and submit restored'};
     await cmd('Page.navigate',{url:base+'/guide'});
     await until(()=>run("document.readyState==='complete' && !!document.querySelector('#documents a')"),'guide links');
     await run("document.querySelector('#documents a').click()");

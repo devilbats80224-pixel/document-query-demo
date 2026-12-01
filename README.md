@@ -74,3 +74,5 @@ The offline and isolated model fixtures together exercise these operations:
 
 Facility connections, physical phones, real model inference, every control
 permutation, and live production are not covered by these fixture runs.
+
+See [browser acceptance matrix and limitations](docs/browser-acceptance.md).
