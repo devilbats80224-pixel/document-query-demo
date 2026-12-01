@@ -45,7 +45,8 @@ class ModelAvailabilityTests(TestCase):
         with TestClient(app) as client, patch("model_settings.local_load", return_value={"embedding":"qwen","chat":"qwen"}), patch("local_models.available", return_value=False), patch("local_models.search") as search:
             model_page = client.get("/models").text
             self.assertEqual(model_page.count('<option value="qwen" disabled>'), 2)
-            self.assertIn('<button disabled>問本地模型</button>', model_page)
+            self.assertIn('<button type="submit" disabled>生成回答</button>', model_page)
+            self.assertIn('<input id="chat-question" required maxlength="350">', model_page)
             self.assertIn('系統沒有更改原設定', model_page)
             knowledge = client.get("/knowledge", params={"source":"demo","q":"DEMO-100","mode":"vector"}).text
             self.assertIn('value="vector" disabled', knowledge)

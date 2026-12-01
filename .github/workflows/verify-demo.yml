@@ -33,9 +33,21 @@ jobs:
         run: node --check scripts/verify-browser.mjs
       - run: bash -n scripts/deploy-mac-docker.sh
       - run: python -B -m unittest discover -s tests -v
+      - id: fonts
+        name: Install Traditional Chinese browser fonts
+        run: |
+          font="$HOME/.local/share/fonts/NotoSansCJKtc-Regular.otf"
+          mkdir -p "$(dirname "$font")"
+          curl --fail --location --silent --show-error --retry 1 --connect-timeout 10 --max-time 35 \
+            https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/OTF/TraditionalChinese/NotoSansCJKtc-Regular.otf \
+            --output "$font"
+          printf '%s  %s\n' dce08bd4fd91aa8aa76ed8fea4b694c2dfb8550f67871e326843212ddbeb88b4 "$font" | sha256sum -c -
+          fc-cache -f "$(dirname "$font")"
       - run: node scripts/verify-browser.mjs
       - name: Verify original workbench on the cloud entrypoint
         run: VERIFY_CLOUD_FIXTURE=1 VERIFY_EVIDENCE=verification-evidence/cloud node scripts/verify-browser.mjs
+      - name: Verify typing and selected local chat model in Chromium
+        run: VERIFY_MODEL_FIXTURE=1 VERIFY_EVIDENCE=verification-evidence/models node scripts/verify-browser.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

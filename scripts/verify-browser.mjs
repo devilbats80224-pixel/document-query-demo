@@ -10,6 +10,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const evidence = resolve(process.env.VERIFY_EVIDENCE || 'verification-evidence');
 const temp = mkdtempSync(join(tmpdir(), 'demo-check-'));
 const cloudFixture = process.env.VERIFY_CLOUD_FIXTURE === '1';
+const modelFixture = process.env.VERIFY_MODEL_FIXTURE === '1';
 const chrome = [process.env.CHROME_BIN, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   '/usr/bin/google-chrome', '/usr/bin/chromium'].filter(Boolean).find(x => { try { accessSync(x); return true; } catch { return false; } });
 mkdirSync(evidence, {recursive:true});
@@ -29,7 +30,7 @@ try {
   let log='';
   let base=process.env.VERIFY_BASE_URL;
   if(!base) {
-  const entry = cloudFixture ? ['cloud_browser_fixture:app','--app-dir','tests'] : ['api_fastapi:app'];
+  const entry = cloudFixture ? ['cloud_browser_fixture:app','--app-dir','tests'] : modelFixture ? ['model_browser_fixture:app','--app-dir','tests'] : ['api_fastapi:app'];
   app=spawn(process.env.DEMO_PYTHON || 'python3',['-B','-m','uvicorn',...entry,'--host','127.0.0.1','--port','0'],{
     cwd:root,env:{PATH:process.env.PATH,HOME:temp,PYTHONNOUSERSITE:'1'},stdio:['ignore','pipe','pipe']
   });
@@ -103,6 +104,15 @@ try {
   assert(found.count>0);
   await run("document.querySelector('#document-sources .source-ref').open=true");
   assert.match(await run("document.querySelector('#document-sources').innerText"),/第 2 頁/);
+  // DOM text can be correct while the actual browser draws tofu boxes.
+  await cmd('DOM.enable');
+  await cmd('CSS.enable');
+  const {root:{nodeId:documentNode}}=await cmd('DOM.getDocument');
+  const {nodeId:headingNode}=await cmd('DOM.querySelector',{nodeId:documentNode,selector:'main h1'});
+  const {fonts}=await cmd('CSS.getPlatformFontsForNode',{nodeId:headingNode});
+  assert(fonts.some(f=>f.glyphCount>0 && /Noto Sans CJK TC|Noto Sans TC|PingFang TC|Heiti TC/i.test(f.familyName+' '+f.postScriptName)),
+    'Chinese rendering: expected a Traditional Chinese font rendering the heading, actual '+fonts.map(f=>f.familyName).join(', '));
+  writes.chineseFonts=fonts.map(f=>({family:f.familyName,glyphs:f.glyphCount}));
   await screenshot('answer-with-source');
   writes.answer={status:found.answer,source:'PDF-200.pdf',page:2};
   const none=await query('NOT-IN-SOURCE-8874');
@@ -186,7 +196,7 @@ try {
   await confirmTap('[data-delete-doc=""]',true,/確定清除全部/);
   await until(()=>run("document.querySelector('.library-board')?.innerText.includes('沒有上傳的文件')"),'mobile confirmed reset');
   writes.mobileUpload='320px: multi-file upload, individual removal, cancel and confirm reset passed';
-  if(!process.env.VERIFY_BASE_URL && !cloudFixture) {
+  if(!process.env.VERIFY_BASE_URL && !cloudFixture && !modelFixture) {
     await cmd('Page.navigate',{url:base+'/agent?source=demo&q=PDF-200+ALARM-931'});
     await until(()=>run("document.readyState==='complete' && !!document.querySelector('[data-chat-switch]')"),'offline model controls');
     const modelUI=await run(`(() => {
@@ -198,6 +208,36 @@ try {
     assert.deepEqual(modelUI,{disabled:true,submit:true,noModel:'沒有可用模型，無法生成回答',
       actual:'本次實際使用：尚未生成',retrieval:true});
     writes.offlineModel='Agent disables unavailable chat and separately presents non-generated retrieval';
+  }
+  if (modelFixture) {
+    await cmd('Page.navigate',{url:base+'/models'});
+    await until(()=>run("document.readyState==='complete' && !!document.querySelector('#chat-question')"),'local model page');
+    assert.equal(await run("[...document.querySelectorAll('main form input')].filter(input=>input.maxLength===350).length"),1,'Only one local chat input is allowed');
+    assert.equal(await run("document.querySelector('#chat-question').disabled"),false,'Draft can be typed before choosing a model');
+    assert.equal(await run("document.querySelector('[data-chat-switch] button').disabled"),true,'Submit is disabled until choosing an available model');
+    await tap('#chat-question');
+    await cmd('Input.insertText',{text:'僅在本機回答'});
+    assert.equal(await run("document.querySelector('#chat-question').value"),'僅在本機回答');
+    await run("const picker=document.querySelector('#chat-switch'); picker.value='local:qwen'; picker.dispatchEvent(new Event('change',{bubbles:true}));");
+    assert.equal(await run("document.querySelector('#chat-question').value"),'僅在本機回答','Choice preserves draft');
+    await tap('[data-chat-switch] button');
+    await until(()=>run("document.querySelector('[data-generated-chat]').textContent==='收到：僅在本機回答'"),'local model submits existing draft');
+    assert.match(await run("document.querySelector('[data-used-chat]').textContent"),/Qwen/);
+    writes.modelTrial='Editable without selection; submit blocked until selection; exact reply and actual model verified.';
+  } else {
+    await cmd('Page.navigate',{url:base+'/analysis'});
+    await until(()=>run("document.readyState==='complete' && location.pathname==='/analysis'"),'calc setup');
+    assert(await run(`fetch('/analysis/file',{method:'POST',headers:{'X-Demo-Local':'1','X-Demo-Filename':'compact.csv'},body:${JSON.stringify('類別,營收,成本,幣別\n甲,100,60,TWD\n乙,100,20,USD\n')}}).then(x=>x.ok)`));
+    await cmd('Page.navigate',{url:base+'/agent/calc?q='+encodeURIComponent('計算毛利率')});
+    await until(()=>run("document.readyState==='complete' && !!document.querySelector('#planned-formula')"),'calc controls');
+    await tap('form[action="/agent/calc#planned-output"] button');
+    await until(()=>run("document.readyState==='complete' && !!document.querySelector('#planned-output table tbody tr')"),'calc output');
+    const row=await run(`(()=>{const t=document.querySelector('#planned-output table tbody tr');const c=t.children; const lines=e=>{const r=document.createRange();r.selectNodeContents(e.querySelector('.calculation-value')||e);return r.getClientRects().length};return {unit:c[1].textContent,value:c[3].textContent,unitLines:lines(c[1]),valueLines:lines(c[3])}})()`);
+    assert.match(row.unit,/TWD/); assert.match(row.value,/40.00%/);
+    assert.equal(row.unitLines,1,'320px calculation currency should remain one line');
+    assert.equal(row.valueLines,1,'320px calculation percentage should remain one line');
+    await screenshot('mobile-calculation');
+    writes.mobileCalculation=row;
   }
   writeFileSync(join(evidence,'report.json'),JSON.stringify({status:'pass',...writes},null,2)+'\n');
   console.log('DOCUMENT_BROWSER_VERIFICATION_PASS');
