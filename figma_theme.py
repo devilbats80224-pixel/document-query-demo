@@ -39,7 +39,7 @@ def rail(path):
 # from the user's Make export (src/styles.css and src/App.tsx).
 CSS = """
 :root{--ink:#18352e;--muted:#526a61;--line:#d9e1dc;--blue:#2f6c5c;--forest:#153e34;--deep:#0d2f27;--mint:#dcebe3;--cream:#f3f5f1;--sand:#d8b36c;--panel:#fff}
-body{background:var(--cream);font: 15px/1.6 system-ui,"PingFang TC",sans-serif}
+body{background:var(--cream);font: 15px/1.6 system-ui,"PingFang TC","Noto Sans CJK TC",sans-serif}
 .shell{grid-template-columns:246px minmax(0,1fr)}
 .side{position:sticky;top:0;height:100dvh;padding:28px 18px 18px;background:var(--deep);overflow-y:auto;gap:3px}
 .side .brand{display:flex;align-items:center;gap:12px;padding:0 7px 26px;color:#fff}
@@ -73,6 +73,22 @@ article,details,.empty,.answer,.library-board,.search-board,.work-card{border:1p
 @media(max-width:1000px){.shell{grid-template-columns:195px minmax(0,1fr)}.work-grid,.readout,.agent-layout,.data-layout{grid-template-columns:1fr}}
 @media(max-width:700px){.shell{display:block}.side{position:static;height:auto;padding:10px 14px;display:flex;flex-flow:row wrap;align-items:center;gap:4px}.side .brand{width:100%;padding:3px 2px 7px}.side .brand strong{width:auto}.side .brand small,.sidebar-note,.nav-caption{display:none}.side .nav-link{gap:5px;padding:6px 9px;font-size:13px}.side .nav-link svg{width:14px}.topbar{height:38px}.step{gap:6px}.step small{display:none}.step b{font-size:12px}.search-input label{display:none}.search-input input{flex:1;width:0}.cards{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}.work-card table{font-size:.85rem}main{padding-top:20px}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
+
+.calculation-table-wrap{overflow:auto}
+.calculation-mobile-label{display:none}
+.calculation-table td:nth-child(2) .calculation-value,
+.calculation-table td:nth-child(4) .calculation-value{white-space:nowrap;font-variant-numeric:tabular-nums}
+@media(max-width:680px){
+  .calculation-table-wrap{overflow:visible}
+  .calculation-table,.calculation-table tbody{display:block}
+  .calculation-table thead{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .calculation-table tbody{display:grid;gap:12px}
+  .calculation-table tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border:1px solid var(--line);border-radius:12px;padding:10px;background:#fbfcfa}
+  .calculation-table tbody td{display:block;min-width:0;padding:6px;border:none;line-height:1.45}
+  .calculation-table tbody td:last-child{grid-column:1/-1;border-top:1px solid var(--line);margin-top:6px;padding-top:8px}
+  .calculation-mobile-label{display:block;color:var(--muted);font-size:.78rem;margin-bottom:2px}
+  .calculation-table td:nth-child(4) .calculation-value{font-size:1.2rem;font-weight:750}
+}
 """
 
 

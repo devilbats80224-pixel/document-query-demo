@@ -781,11 +781,9 @@ def integration(line,source,filename,code,data,prefs):
 
 LOCAL_MODELS_SCRIPT="""
 <script>
-const lf=document.querySelector('#local-model-picker'),lm=document.querySelector('#local-model-msg'),tf=document.querySelector('#local-model-check'),tm=document.querySelector('#local-chat-result');
+const lf=document.querySelector('#local-model-picker'),lm=document.querySelector('#local-model-msg');
 lf.onsubmit=async e=>{e.preventDefault();const b=lf.querySelector('button');b.disabled=true;lm.textContent='儲存中…';
 try{const r=await fetch('/models/settings',{method:'POST',headers:{'X-Demo-Local':'1','Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(lf)))});if(r.ok){window.location.reload();return;}lm.textContent='沒有儲存。模型可能未連線，請重新檢查。';}catch{lm.textContent='沒有連上本機。';}finally{b.disabled=false;}};
-tf.onsubmit=async e=>{e.preventDefault();const b=tf.querySelector('button');b.disabled=true;tm.textContent='本地模型正在回答…';
-try{const r=await fetch('/models/chat',{method:'POST',headers:{'X-Demo-Local':'1','Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(tf)))});const j=await r.json();tm.textContent=r.ok?j.answer:(j.detail==='chat_model_not_selected'?'請先選聊天模型後按儲存。':'暫時沒有收到本地模型回答。請先雙擊「啟動本地模型.command」。');}catch{tm.textContent='無法連到本機。';}finally{b.disabled=false;}};
 </script>"""
 
 CHAT_SWITCH_SCRIPT="""
@@ -813,7 +811,7 @@ CHAT_SWITCH_SCRIPT="""
    const anyReady=[...select.options].some(o=>o.value&&!o.disabled);
    label.textContent='目前選用聊天模型：'+(chosen?.value?chosen.textContent:'未選擇');
    button.disabled=!enabled;
-   question.disabled=!enabled;
+   question.disabled=!enabled&&!form.hasAttribute('data-draft-chat');
    status.textContent=anyReady?'':'沒有可用模型，無法生成回答';
  }
  refresh();
@@ -838,13 +836,13 @@ CHAT_SWITCH_SCRIPT="""
      current.textContent='本次實際使用：'+j.model;
      status.textContent=j.answer;
    }catch{status.textContent='無法連到模型服務，沒有生成回答。';}
-   finally{select.disabled=false;button.disabled=!select.value||select.selectedOptions[0]?.disabled;question.disabled=button.disabled;}
+   finally{select.disabled=false;button.disabled=!select.value||select.selectedOptions[0]?.disabled;question.disabled=button.disabled&&!form.hasAttribute('data-draft-chat');}
  };
 })();
 </script>"""
 
 
-def chat_switch(options,selected=""):
+def chat_switch(options,selected="",*,allow_draft=False):
     choices=['<option value="">不使用聊天模型</option>']
     options=list(options)
     if selected and not any(row["id"]==selected for row in options):
@@ -860,10 +858,11 @@ def chat_switch(options,selected=""):
     disabled="" if enabled else " disabled"
     initial=next((row["label"] for row in options if row["id"]==selected),"未選擇")
     empty="" if any_ready else "沒有可用模型，無法生成回答"
-    return f"""<form data-chat-switch><label for="chat-switch">聊天模型</label><select id="chat-switch">{''.join(choices)}</select>
+    hint='<p>可以先輸入問題，再選一個可用模型送出。不必先儲存預設。</p>' if allow_draft else ''
+    return f"""<form data-chat-switch{' data-draft-chat' if allow_draft else ''}><label for="chat-switch">聊天模型</label><select id="chat-switch">{''.join(choices)}</select>
     <p data-selected-chat>目前選用聊天模型：{escape(initial)}</p><p><a href="">重新檢查模型</a></p>
-    <p>這裡是獨立的模型聊天，不會附上你上傳的文件或表格。若選雲端模型，只送出這裡輸入的問題。</p>
-    <label for="chat-question">聊天問題</label><input id="chat-question" required maxlength="350"{disabled}>
+    <p>這裡是獨立的模型聊天，不會附上你上傳的文件或表格。若選雲端模型，只送出這裡輸入的問題。</p>{hint}
+    <label for="chat-question">聊天問題</label><input id="chat-question" required maxlength="350"{"" if allow_draft else disabled}>
     <button type="submit"{disabled}>生成回答</button><p data-used-chat>本次實際使用：尚未生成</p>
     <pre data-generated-chat role="status">{empty}</pre></form>"""+CHAT_SWITCH_SCRIPT
 
@@ -878,8 +877,6 @@ def model_picker(settings,status,chat_options=(),selected_chat=""):
         return ''.join(model_option(k,label,selected,status[name]) for k,label in choices)
     def status_text(kind):
         return "可用" if status[kind] else "未連線或未通過測試"
-    can_chat=status["chat"] and settings["chat"]=="qwen"
-    chat_disabled="" if can_chat else " disabled"
     saved_unavailable=any(settings[kind]=="qwen" and not status[kind] for kind in status)
     selection_note="<p>先前選的模型目前不可用；系統沒有更改原設定。請重新連線，或明確儲存免模型選項。</p>" if saved_unavailable else ""
     chat=options("chat",[("off","不使用聊天模型"),("qwen","Qwen2.5-Coder 1.5B（本機）")])
@@ -891,10 +888,7 @@ def model_picker(settings,status,chat_options=(),selected_chat=""):
       <form id="local-model-picker"><label>文件檢索 <select name="embedding">{embed}</select></label><label>聊天 <select name="chat">{chat}</select></label><button>儲存本地模型</button></form>
       <p id="local-model-msg" role="status"></p><small>選本地語意模型後，在文件頁用「混合搜尋」或「語意搜尋」。關鍵字檢索（BM25 排名）不呼叫模型。字元向量（TF-IDF）以相鄰兩字元為一組並比較餘弦相似度，不是 Qwen3 語意向量。</small>
     </section>
-    <section class="library-board"><h2>測試聊天模型</h2><p>只是試聊，不會讀你上傳的附件，也不冒充有來源的回答。</p>
-      <form id="local-model-check"><label for="probe">問題</label><input id="probe" name="question" required maxlength="350" value="請只回答：本機模型測試"{chat_disabled}><button{chat_disabled}>問本地模型</button></form>
-      <pre id="local-chat-result" role="status"></pre>
-    </section><section class="library-board"><h2>切換聊天模型</h2>{chat_switch(chat_options,selected_chat)}</section><p><a href="/integration">外部 API 的設定入口</a></p>"""+LOCAL_MODELS_SCRIPT)
+    <section class="library-board"><h2>測試聊天模型</h2>{chat_switch(chat_options,selected_chat,allow_draft=True)}</section><p><a href="/integration">外部 API 的設定入口</a></p>"""+LOCAL_MODELS_SCRIPT)
 
 
 WORKBOOK_SCRIPT="""<script>
@@ -1263,11 +1257,12 @@ def calculation_page(question,filename,table,aliases,proposal,note,pin,result,pl
             v=x["ratio"]
             val="無法計算" if v is None else format(Decimal(v),".2%") if result["percent"] else format(Decimal(v),".8g")
             sums="；".join(f"{a} = {b}" for a,b in x["aggregates"].items())
-            rows.append("<tr>"+''.join(f'<td>{escape(str(cell))}</td>' for cell in (x["group"],x["unit"] or "—",x["count"],val,x["note"] or sums))+"</tr>")
+            cells=zip(("分組","單位","有效筆數","結果","計算依據"),(x["group"],x["unit"] or "—",x["count"],val,x["note"] or sums),strict=True)
+            rows.append('<tr role="row">'+''.join(f'<td role="cell"><span class="calculation-mobile-label" aria-hidden="true">{label}</span><span class="calculation-value">{escape(str(cell))}</span></td>' for label,cell in cells)+'</tr>')
         dl=urlencode({"run":"true","download":"true","q":proposal.get("question",""),"sheet_pin":pin,
                       "formula":result["formula"],"group":result["group"],"unit":result["unit"],"percent":str(result["percent"]).lower()})
         body+=f"""<section class="work-card" style="margin-top:1rem" id="planned-output"><h2>計算結果</h2>
         <p>無效數值 {result["excluded"]["invalid_numeric"]} 筆；缺單位 {result["excluded"]["missing_unit"]} 筆；無法讀取的列 {result["excluded"]["malformed_rows"]} 筆。</p>
         <a class="work-button" href="/agent/calc?{escape(dl,quote=True)}">下載 JSON</a> <a class="work-button" href="/agent/calc?{escape(dl,quote=True)}&amp;format=html">下載 HTML</a>
-        <div style="overflow:auto"><table><thead><tr><th>分組</th><th>單位</th><th>有效筆數</th><th>結果</th><th>計算依據</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div></section>"""
+        <div class="calculation-table-wrap"><table class="calculation-table" role="table" aria-label="各分組計算結果"><thead role="rowgroup"><tr role="row"><th scope="col">分組</th><th scope="col">單位</th><th scope="col">有效筆數</th><th scope="col">結果</th><th scope="col">計算依據</th></tr></thead><tbody role="rowgroup">{''.join(rows)}</tbody></table></div></section>"""
     return layout("/agent","規劃算式","先核對算式和欄位，再用你上傳的整張表計算。",body)

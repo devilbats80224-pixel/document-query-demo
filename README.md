@@ -47,3 +47,32 @@ Vercel 專案用同一個 GitHub 儲存庫，Root Directory 保持根目錄，�
 - 重新部署該 Production 版本後，以 HTTPS 開 `/owner/`，使用固定帳號 `owner` 和自己設定的擁有者密碼登入。**不要把模型金鑰輸入網頁或貼到對話、GitHub、CI 紀錄。**金鑰只由伺服器傳給各自的模型供應商；不要分享擁有者密碼，也不要在共享裝置保存瀏覽器登入資料。
 - 擁有者登入後才會讀取可選模型，選定後送出一則測試問題才會生成；頁面會顯示實際回傳的模型。生成會使用所選供應商帳戶額度，建議由擁有者設定適當配額／預算警示。
 - 部署後驗收：`GET /health` 顯示 `mode: vercel_cloud`；`/knowledge?q=DEMO-100+E-402` 有可引用片段；用合成檔執行上傳、重新整理、查詢與清除，確認獨立瀏覽器看不到檔案；訪客送 `POST /models/chat` 必須是 401，不能消耗 API 額度。
+
+### Browser CI coverage
+
+- Real Chromium checks that Traditional Chinese is painted using a font with the required glyphs, not merely present in DOM text.
+- All nine primary routes are checked at 320, 390 and 430 px for width and primary navigation touch targets. That is layout coverage, not a click-through of every control.
+- Document retrieval checks exact citations and a no-answer outcome; touch tests cover multi-file upload, removal and both cancellation and confirmation of clearing.
+- The 320 px formula path uploads a known CSV, confirms the calculation, and checks that TWD and 40.00% each occupy one line.
+- The isolated local-model fixture uses a real browser: type first with no choice, choose Qwen without saving a default, submit, and verify the reply and actual model label. This does not measure model output or validate any deployed model service.
+- The cloud fixture checks browser behavior against the cloud entrypoint without external models or live cloud credentials. Offline ARM64 Docker smoke remains required.
+
+The three browser modes emit a route-by-route matrix in their JSON evidence.
+The offline and isolated model fixtures together exercise these operations:
+
+| Route | Browser operation and assertion |
+| --- | --- |
+| `/workspace` | Multi-file upload; Markdown and CSV both listed |
+| `/knowledge` | PDF upload and page 2 citation; unmatched query, touch removal, cancel/confirm clear |
+| `/analysis` | Choose amount, category and currency, submit sum, confirm TWD and 1550 |
+| `/agent` | Grouped result width plus real form confirmation with TWD and 40.00% kept on one line |
+| `/` | Enter L1, choose example CSV, submit weighted defect rate; confirm 3.40% |
+| `/extract` | Type and submit PDF fields; confirm PDF-200, Ready, and no invented Owner |
+| `/models` | Synthetic local model: type before selecting, choose Qwen, submit and match reply and model label |
+| `/integration` | Submit an unsupported model URL; confirm feedback without a real key or provider request |
+| `/guide` | Follow the example link and confirm the actual PDF citation |
+
+Facility connections, physical phones, real model inference, every control
+permutation, and live production are not covered by these fixture runs.
+
+See [browser acceptance matrix and limitations](docs/browser-acceptance.md).
