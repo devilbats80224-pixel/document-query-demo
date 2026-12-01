@@ -167,10 +167,10 @@ try {
   await until(()=>run("document.readyState==='complete' && !!document.querySelector('[data-delete-doc]')"),'mobile library contains PDF');
   async function tap(selector) {
     const pos=await run(`(() => {const el=document.querySelector(${JSON.stringify(selector)}); if(!el) return null;
-      el.scrollIntoView({block:'center',inline:'nearest'});
-      const r=el.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2,width:r.width,height:r.height};})()`);
+      el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+      const r=el.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2,width:r.width,height:r.height,viewport:document.documentElement.clientWidth};})()`);
     assert(pos && pos.width>0 && pos.height>=44, 'Expected visible 44px touch target: '+selector);
-    assert(pos.x>0 && pos.x<320 && pos.y>0 && pos.y<850,'Touch target is on screen: '+selector);
+    assert(pos.x>0 && pos.x<pos.viewport && pos.y>0 && pos.y<850,'Touch target is on screen: '+selector+' '+JSON.stringify(pos));
     await cmd('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:pos.x,y:pos.y}]});
     await cmd('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
   }
@@ -239,6 +239,58 @@ try {
     await screenshot('mobile-calculation');
     writes.mobileCalculation=row;
   }
+  if (!cloudFixture && !modelFixture) {
+    await cmd('Emulation.setDeviceMetricsOverride',{width:390,height:850,deviceScaleFactor:1,mobile:true});
+    await cmd('Page.navigate',{url:base+'/'});
+    await until(()=>run("document.readyState==='complete' && !!document.querySelector('.mfg-search #line')"),'manufacturing controls');
+    await tap('.mfg-search #line');
+    await cmd('Input.insertText',{text:'L1'});
+    await run("document.querySelector('.mfg-search #sample').value='csv'");
+    await tap('.mfg-search button');
+    await until(()=>run("new URL(location.href).searchParams.get('line')==='L1' && document.querySelector('main').innerText.includes('3.40%')"),'manufacturing CSV result');
+    await cmd('Page.navigate',{url:base+'/extract?file=pdf&source=demo'});
+    await until(()=>run("document.readyState==='complete' && !!document.querySelector('#fields')"),'field selectors');
+    await run("document.querySelector('#fields').value='Asset,Status,Owner'");
+    await tap('#fields + button');
+    await until(()=>run("new URL(location.href).searchParams.get('fields')==='Asset,Status,Owner' && [...document.querySelectorAll('#extract-work-area .cards article strong')].map(x=>x.textContent).join('|')==='PDF-200|Ready|文件未提供'"),'extract PDF fields via form');
+    await cmd('Page.navigate',{url:base+'/integration'});
+    await until(()=>run("document.readyState==='complete' && !!document.querySelector('#api-prefs')"),'local settings');
+    await run("document.querySelector('#api-chat_url').value='https://example.invalid/not-a-provider';document.querySelector('#api-chat_model').value='fixture'");
+    await tap('#api-prefs button');
+    await until(()=>run("document.querySelector('#config-status').textContent.includes('聊天網址請用 HTTPS')"),'unsupported settings are rejected');
+    await cmd('Page.navigate',{url:base+'/workspace'});
+    await until(()=>run("document.readyState==='complete' && !!document.querySelector('#workspace-upload-file')"),'workspace upload controls');
+    const workspaceFile=(await cmd('Runtime.evaluate',{expression:"document.querySelector('#workspace-upload-file')"})).result.objectId;
+    await cmd('DOM.setFileInputFiles',{objectId:workspaceFile,files:[join(root,'demo/docs/DEVICE-DEMO.md'),join(root,'demo/finance.csv')]});
+    await until(()=>run("document.querySelector('#workspace-upload-list')?.innerText.includes('DEVICE-DEMO.md') && document.querySelector('#workspace-upload-list')?.innerText.includes('finance.csv')"),'workspace indexes both uploaded file kinds');
+    await cmd('Page.navigate',{url:base+'/analysis?sample=finance'});
+    await until(()=>run("document.readyState==='complete' && !!document.querySelector('.formula-form select[name=value]')"),'analysis formula controls');
+    await run(`const f=document.querySelector('.formula-form');
+      f.querySelector('[name=metric][value=sum]').checked=true; f.elements.value.value='金額'; f.elements.group.value='類別'; f.elements.unit.value='幣別';`);
+    await tap('.formula-form button');
+    await until(()=>run("new URL(location.href).searchParams.get('metric')==='sum' && document.querySelector('#universal-result').innerText.includes('1550') && document.querySelector('#universal-result').innerText.includes('TWD')"),'analysis selects value and unit, computes expected result');
+    await cmd('Page.navigate',{url:base+'/guide'});
+    await until(()=>run("document.readyState==='complete' && !!document.querySelector('#documents a')"),'guide links');
+    await run("document.querySelector('#documents a').click()");
+    await until(()=>run("location.pathname==='/knowledge' && document.querySelector('#document-sources')?.innerText.includes('PDF-200.pdf')"),'guide opens a real working example');
+    writes.additionalFormFlows=['manufacturing line + source → 3.40%', 'PDF fields submit → PDF-200, Ready and no invented Owner', 'unapproved model endpoint → invalid settings feedback', 'overview multi-file upload → DOC and CSV read back', 'analysis value, group and currency → 1550', 'guide example link → PDF citation'];
+  }
+
+  // A route-level real operation is not a test of every control. Separated
+  // results keep hosted-only and not-exercised actions visible in the artifact.
+  const matrix={
+    '/workspace':!cloudFixture&&!modelFixture?'DOC and CSV batch upload → both listed':'layout only',
+    '/knowledge':'PDF upload, page 2 citation, no evidence, touch deletion and cancel/clear',
+    '/analysis':!cloudFixture&&!modelFixture?'sample amount dropdowns and sum → 1550 TWD':modelFixture?'layout only':'upload CSV through analysis → calculate on Agent',
+    '/agent':modelFixture?'grouped total layout on desktop and mobile':'grouped total and confirmed formula → 40.00% at 320px',
+    '/':!cloudFixture&&!modelFixture?'L1 and CSV selection → weighted 3.40%':'layout only',
+    '/extract':!cloudFixture&&!modelFixture?'PDF field submission → PDF-200, Ready, omitted Owner':'layout only',
+    '/models':modelFixture?'type, choose Qwen, submit and match exact fixture reply':'layout only; real operation runs separately with the synthetic local-model fixture',
+    '/integration':!cloudFixture&&!modelFixture?'unsupported endpoint rejected without sending a secret':'layout only',
+    '/guide':!cloudFixture&&!modelFixture?'click PDF example → actual citation':'layout only',
+  };
+  assert.deepEqual(Object.keys(matrix).sort(),mobileRoutes.map(route=>route.split('?')[0]).sort());
+  writes.coverage={environment:cloudFixture?'cloud fixture':modelFixture?'isolated local model fixture':'offline',viewportWidths:[320,390,430],routes:matrix,notExhaustive:'Not every DOM control was exercised; no real model, live cloud credentials or physical phone used.'};
   writeFileSync(join(evidence,'report.json'),JSON.stringify({status:'pass',...writes},null,2)+'\n');
   console.log('DOCUMENT_BROWSER_VERIFICATION_PASS');
 } catch(e) {

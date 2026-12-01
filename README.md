@@ -56,3 +56,21 @@ Vercel 專案用同一個 GitHub 儲存庫，Root Directory 保持根目錄，�
 - The 320 px formula path uploads a known CSV, confirms the calculation, and checks that TWD and 40.00% each occupy one line.
 - The isolated local-model fixture uses a real browser: type first with no choice, choose Qwen without saving a default, submit, and verify the reply and actual model label. This does not measure model output or validate any deployed model service.
 - The cloud fixture checks browser behavior against the cloud entrypoint without external models or live cloud credentials. Offline ARM64 Docker smoke remains required.
+
+The three browser modes emit a route-by-route matrix in their JSON evidence.
+The offline and isolated model fixtures together exercise these operations:
+
+| Route | Browser operation and assertion |
+| --- | --- |
+| `/workspace` | Multi-file upload; Markdown and CSV both listed |
+| `/knowledge` | PDF upload and page 2 citation; unmatched query, touch removal, cancel/confirm clear |
+| `/analysis` | Choose amount, category and currency, submit sum, confirm TWD and 1550 |
+| `/agent` | Grouped result width plus real form confirmation with TWD and 40.00% kept on one line |
+| `/` | Enter L1, choose example CSV, submit weighted defect rate; confirm 3.40% |
+| `/extract` | Type and submit PDF fields; confirm PDF-200, Ready, and no invented Owner |
+| `/models` | Synthetic local model: type before selecting, choose Qwen, submit and match reply and model label |
+| `/integration` | Submit an unsupported model URL; confirm feedback without a real key or provider request |
+| `/guide` | Follow the example link and confirm the actual PDF citation |
+
+Facility connections, physical phones, real model inference, every control
+permutation, and live production are not covered by these fixture runs.
