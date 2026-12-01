@@ -6,6 +6,8 @@ COPY requirements-docker.txt ./
 RUN python -m pip install --no-cache-dir -r requirements-docker.txt
 COPY --chown=10001:10001 *.py ./
 COPY --chown=10001:10001 demo ./demo
+COPY --chown=10001:10001 assets/knowledge.js ./assets/knowledge.js
+
 USER 10001:10001
 EXPOSE 8775
 CMD ["python","-B","-m","uvicorn","api_fastapi:app","--host","0.0.0.0","--port","8775"]

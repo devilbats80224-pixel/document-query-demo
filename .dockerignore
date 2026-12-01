@@ -4,3 +4,6 @@
 !demo/
 !demo/**
 !Dockerfile
+
+!assets/
+!assets/knowledge.js

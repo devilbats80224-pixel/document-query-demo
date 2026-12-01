@@ -89,3 +89,70 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+  typed-knowledge:
+    name: Original Knowledge UI TypeScript parity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - id: compile
+        name: Strict compile and exact release asset match
+        run: |
+          npm ci --prefix frontend
+          npm run check --prefix frontend
+          npm run build --prefix frontend
+          git diff --exit-code -- assets/knowledge.js
+          python -m pip install -r requirements-optional.txt
+      - id: prepare
+        name: Prepare exact comparison and Chromium
+        run: |
+          mkdir -p "$RUNNER_TEMP/document-baseline"
+          git archive 8855ea8c0834afda814c5e72e1087d72d31fd22f | tar -x -C "$RUNNER_TEMP/document-baseline"
+          ./frontend/node_modules/.bin/playwright install chromium
+          font="$HOME/.local/share/fonts/NotoSansCJKtc-Regular.otf"
+          mkdir -p "$(dirname "$font")"
+          curl --fail --location --silent --show-error --retry 1 --connect-timeout 10 --max-time 35 https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/OTF/TraditionalChinese/NotoSansCJKtc-Regular.otf --output "$font"
+          printf '%s  %s\n' dce08bd4fd91aa8aa76ed8fea4b694c2dfb8550f67871e326843212ddbeb88b4 "$font" | sha256sum -c -
+          fc-cache -f "$(dirname "$font")"
+      - id: compare
+        name: Compare original and candidate on desktop and mobile
+        run: DEMO_BASELINE_CHECKOUT="$RUNNER_TEMP/document-baseline" npm test --prefix frontend
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: original-vs-typescript-knowledge
+          path: frontend/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Explain failing stage
+        if: failure()
+        env:
+          STAGES: ${{ toJSON(steps) }}
+        run: |
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, os
+          stages=json.loads(os.environ["STAGES"])
+          print("### Original TypeScript UI acceptance")
+          print("- Expected: reproducible JavaScript asset, exact baseline, passing desktop/mobile and real upload/query/removal.")
+          tracked={"compile","prepare","compare"}
+          failed=[key for key, result in stages.items() if result["outcome"]=="failure"]
+          done=[key for key, result in stages.items() if result["outcome"]=="success" and key in tracked]
+          print(f"- Actual: first confirmed failed step = {failed[0] if failed else 'unknown'}; last known success = {done[-1] if done else 'none'}.")
+          try:
+              report=json.load(open("frontend/test-results/report.json"))
+              for suite in report["suites"]:
+                  for spec in suite.get("specs",[]):
+                      if not spec["ok"]:
+                          print(f"- Failed case: {spec['title']}. See first exact assertion mismatch in the browser job log.")
+          except (OSError, KeyError, json.JSONDecodeError):
+              pass
+          PY
