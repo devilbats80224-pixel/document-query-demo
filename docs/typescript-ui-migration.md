@@ -28,7 +28,9 @@ result, never as the result of the failed lookup.
 The new Playwright suite starts isolated original and candidate FastAPI
 versions, checks exact cited PDF/line content and records paired screenshots
 at desktop 1365px and mobile 320/390/430px, then tests no-citation behavior.
-Additional cases exercise real drop/remove/cancel and failed query/retry.
+Additional cases exercise real drop/remove/cancel, failed query/retry, native
+example links, aborting superseded queries, and unsupported or malformed uploads.
+
 Package smoke checks the actual ARM64 image contains and serves the generated
 asset and that the original upload-to-citation HTTP path works without network.
 Font, browser and screenshot evidence are synthetic; no physical phone,

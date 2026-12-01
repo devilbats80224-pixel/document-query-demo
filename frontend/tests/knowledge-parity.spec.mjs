@@ -74,3 +74,55 @@ test('candidate search transport failure labels previous evidence and retry clea
   await lookup(page,'NOT-IN-SOURCE-8874');
   await expect(source(page)).toHaveCount(0);
 });
+
+test('original example link updates result while keeping its chosen retrieval mode',async({page})=>{
+  await page.goto('http://127.0.0.1:18779/knowledge?source=demo&mode=bm25');
+  const example=page.locator('[data-knowledge-example]').first();
+  const target=new URL(await example.getAttribute('href'),'http://127.0.0.1:18779');
+  await example.click();
+  await expect(page.getByRole('textbox',{name:'查詢',exact:true})).toHaveValue(target.searchParams.get('q'));
+  await expect(page).toHaveURL(url=>url.searchParams.get('q')===target.searchParams.get('q')&&url.searchParams.get('mode')==='bm25');
+  await expect(source(page).first()).toBeVisible();
+});
+
+test('superseded request cannot replace current citations or busy state',async({page})=>{
+  await open(page,18779);
+  await upload(page);
+  let begin, release;
+  const began=new Promise(resolve=>{begin=resolve});
+  const hold=new Promise(resolve=>{release=resolve});
+  await page.route('**/knowledge?**q=NOT-IN-SOURCE-8874',async route=>{
+    begin();
+    await hold;
+    try{await route.continue();}catch(error){if(!String(error).includes('interception')) throw error;}
+  });
+  await page.getByRole('textbox',{name:'查詢',exact:true}).fill('NOT-IN-SOURCE-8874');
+  await page.locator('#knowledge-search').getByRole('button',{name:'查詢',exact:true}).click();
+  await began;
+  try{
+    await expect(page.locator('#search-results')).toHaveAttribute('aria-busy','true');
+    await lookup(page,'PDF-200 ALARM-931');
+    await expect(source(page).first()).toContainText('第 2 頁');
+  }finally{
+    release();
+    await page.unrouteAll({behavior:'wait'});
+  }
+  await expect(page.locator('#search-results')).not.toHaveAttribute('aria-busy','true');
+  await expect(source(page).first()).toContainText('第 2 頁');
+  await expect(page.locator('[data-search-error]')).toHaveCount(0);
+});
+
+test('invalid file and malformed index reply do not advertise a false success',async({page})=>{
+  await open(page,18779);
+  const file=page.locator('#doc-files');
+  const submit=page.getByRole('button',{name:'上傳與建立索引'});
+  await file.setInputFiles({name:'unsupported-fixture.bin',mimeType:'application/octet-stream',buffer:Buffer.from('NOT-A-DOCUMENT')});
+  await submit.click();
+  await expect(page.locator('#upload-status')).toContainText('不支援這個檔案類型');
+  await page.route('**/knowledge/files',route=>route.fulfill({json:{name:'PDF-200.pdf',status:'indexed',chunks:'1'}}));
+  await file.setInputFiles(pdf);
+  await submit.click();
+  await expect(page.locator('#upload-status')).toContainText('無法確認索引結果');
+  await expect(page.locator('.library-list')).toHaveCount(0);
+  await expect(submit).toBeEnabled();
+});
