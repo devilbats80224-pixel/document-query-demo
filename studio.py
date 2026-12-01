@@ -709,7 +709,8 @@ CHAT_SWITCH_SCRIPT="""
  const select=form.querySelector('select'),label=form.querySelector('[data-selected-chat]'),
        status=form.querySelector('[data-generated-chat]'),current=form.querySelector('[data-used-chat]'),
        button=form.querySelector('button'),question=form.querySelector('input');
- const key='demo-selected-chat-model';
+ const key='demo-selected-chat-model', recheck=form.querySelector('[data-refresh-catalog]'), rows=form.querySelector('[data-local-catalog]'), activation=form.querySelector('[data-activate-models]');
+ let chatting=false, checking=false;
  try {
    const saved=localStorage.getItem(key);
    if(saved!==null){
@@ -730,12 +731,70 @@ CHAT_SWITCH_SCRIPT="""
    status.textContent=anyReady?'':'沒有可用模型，無法生成回答';
  }
  refresh();
+ async function checkCatalog(){
+   if(!recheck||!rows||checking||chatting)return;
+   checking=true;recheck.disabled=true;select.disabled=true;
+   const prior=select.value;
+   const known=[...select.options].filter(o=>o.dataset.discovered==='yes'||/^(ollama|lmstudio):/.test(o.value));
+   for(const option of known)option.disabled=true;
+   if(known.some(o=>o.value===prior))button.disabled=true;
+   const states={available:'探測成功，可選用',installed:'已安裝、未載入',offline:'本機服務未連線',
+       unverified:'未驗證能力',probe_failed:'已載入，但探測未通過',loaded:'已載入，未探測'};
+   try{
+     const r=await fetch('/models/catalog',{cache:'no-store'});
+     if(!r.ok)throw Error();
+     const payload=await r.json();if(!Array.isArray(payload.models))throw Error();
+     const candidate=payload.models.filter(x=>x&&typeof x.id==='string'&&/^(ollama|lmstudio):/.test(x.id)
+       &&typeof x.label==='string'&&typeof x.provider==='string'&&Array.isArray(x.kinds)&&Object.hasOwn(states,x.state));
+     const listing=[];activation?.replaceChildren();
+     const qwen=select.querySelector('[data-builtin-chat]');
+     if(qwen&&typeof payload.builtin_chat==='boolean'){
+       qwen.disabled=!payload.builtin_chat;
+       qwen.textContent='Qwen2.5-Coder 1.5B（本機）'+(qwen.disabled?'（未連線）':'');
+     }
+     for(const option of known)option.remove();
+     for(const x of candidate){
+       const description=x.label+'（'+x.provider+' · '+states[x.state]+'）';
+       listing.push(description+' · '+(x.kinds.map(k=>k==='chat'?'聊天':k==='embedding'?'向量':'未知').join('／')||'能力未確認'));
+       if(!x.kinds.includes('chat'))continue;
+       if(x.state==='installed'&&activation){
+         const load=document.createElement('button');load.type='button';load.className='secondary';
+         load.textContent='載入並測試 '+x.label;
+         load.addEventListener('click',async()=>{
+           if(checking||chatting)return;
+           checking=true;load.disabled=true;recheck.disabled=true;
+           rows.textContent='正在載入所選模型，可能需要一點時間。';
+           let loaded=false;
+           try{
+             const response=await fetch('/models/catalog/probe',{method:'POST',headers:{'X-Demo-Local':'1','Content-Type':'application/json'},
+                   body:JSON.stringify({model:x.id})});
+             loaded=response.ok;
+           }catch{}
+           finally{checking=false;load.disabled=false;recheck.disabled=false;}
+           if(loaded)await checkCatalog();else rows.textContent='所選模型未通過測試，沒有啟用。';
+         });
+         activation.append(load);
+       }
+       const option=new Option(description,x.id);
+       option.dataset.discovered='yes';option.disabled=x.state!=='available';select.add(option);
+     }
+     const exists=[...select.options].some(o=>o.value===prior);
+     if(prior&&!exists&&/^(ollama|lmstudio):/.test(prior)){
+       const stale=new Option(prior.split(':').slice(1).join(':')+'（已中斷或不再可用）',prior);
+       stale.dataset.discovered='yes';stale.disabled=true;select.add(stale);
+     }
+     select.value=prior; if(select.selectedIndex<0)select.value='';
+     rows.textContent=listing.join('；')||'沒有額外本地模型。Docker 預設不連 Mac 模型服務。';
+   }catch{rows.textContent='無法讀取本地模型清單；這次不沿用先前探測狀態。';}
+   finally{checking=false;recheck.disabled=false;select.disabled=false;if(!chatting)refresh();}
+ }
+ if(recheck){recheck.addEventListener('click',checkCatalog);void checkCatalog();}
  select.onchange=()=>{try{localStorage.setItem(key,select.value);}catch{}refresh();current.textContent='本次實際使用：尚未生成';};
  form.onsubmit=async(e)=>{
    e.preventDefault();
    const model=select.value;
-   if(!model||select.selectedOptions[0]?.disabled)return;
-   button.disabled=true;select.disabled=true;status.textContent='模型正在回答…';
+   if(checking||!model||select.selectedOptions[0]?.disabled)return;
+   button.disabled=true;select.disabled=true;chatting=true;if(recheck)recheck.disabled=true;status.textContent='模型正在回答…';
    current.textContent='本次實際使用：尚未生成';
    try{
      const r=await fetch('/models/chat',{method:'POST',headers:{'X-Demo-Local':'1','Content-Type':'application/json'},
@@ -748,10 +807,11 @@ CHAT_SWITCH_SCRIPT="""
          if(![...select.options].some(o=>o.value&&!o.disabled))status.textContent='沒有可用模型，無法生成回答。請重新檢查模型。';}
        return;
      }
+     if(typeof j.model!=='string'||typeof j.answer!=='string')throw Error('invalid_model_reply');
      current.textContent='本次實際使用：'+j.model;
      status.textContent=j.answer;
    }catch{status.textContent='無法連到模型服務，沒有生成回答。';}
-   finally{select.disabled=false;button.disabled=!select.value||select.selectedOptions[0]?.disabled;question.disabled=button.disabled&&!form.hasAttribute('data-draft-chat');}
+   finally{chatting=false;if(recheck)recheck.disabled=checking;select.disabled=false;button.disabled=!select.value||select.selectedOptions[0]?.disabled;question.disabled=button.disabled&&!form.hasAttribute('data-draft-chat');}
  };
 })();
 </script>"""
@@ -765,7 +825,7 @@ def chat_switch(options,selected="",*,allow_draft=False):
     for option in options:
         key=escape(option["id"],quote=True)
         label=escape(option["label"])
-        attrs=(" selected" if option["id"]==selected else "")+("" if option["ready"] else " disabled")
+        attrs=(" selected" if option["id"]==selected else "")+("" if option["ready"] else " disabled")+(" data-builtin-chat" if option["id"]=="local:qwen" else "")
         suffix="" if option["ready"] else "（未連線）"
         choices.append(f'<option value="{key}"{attrs}>{label}{suffix}</option>')
     any_ready=any(row["ready"] for row in options)
@@ -774,12 +834,13 @@ def chat_switch(options,selected="",*,allow_draft=False):
     initial=next((row["label"] for row in options if row["id"]==selected),"未選擇")
     empty="" if any_ready else "沒有可用模型，無法生成回答"
     hint='<p>可以先輸入問題，再選一個可用模型送出。不必先儲存預設。</p>' if allow_draft else ''
+    discovery='<button type="button" class="secondary" data-refresh-catalog>重新檢查模型</button><p data-local-catalog role="status"></p><div data-activate-models></div>' if not cloud_sessions.request_mode.get() else '<a href="">重新檢查模型</a>'
     return f"""<form data-chat-switch{' data-draft-chat' if allow_draft else ''}><label for="chat-switch">聊天模型</label><select id="chat-switch">{''.join(choices)}</select>
-    <p data-selected-chat>目前選用聊天模型：{escape(initial)}</p><p><a href="">重新檢查模型</a></p>
+    <p data-selected-chat>目前選用聊天模型：{escape(initial)}</p>
     <p>這裡是獨立的模型聊天，不會附上你上傳的文件或表格。若選雲端模型，只送出這裡輸入的問題。</p>{hint}
     <label for="chat-question">聊天問題</label><input id="chat-question" required maxlength="350"{"" if allow_draft else disabled}>
     <button type="submit"{disabled}>生成回答</button><p data-used-chat>本次實際使用：尚未生成</p>
-    <pre data-generated-chat role="status">{empty}</pre></form>"""+CHAT_SWITCH_SCRIPT
+    <pre data-generated-chat role="status">{empty}</pre><div>{discovery}</div></form>"""+CHAT_SWITCH_SCRIPT
 
 
 def model_picker(settings,status,chat_options=(),selected_chat=""):
@@ -985,7 +1046,7 @@ if(agentJsonLink&&agentJson&&typeof URL.createObjectURL==='function'){
     if has_upload:body+=clear_uploads_button("agent")
     body+='<p class="muted">文件會查所有已上傳來源；表格助手預設用最近上傳的一份。需要堆疊多份表格，請到「數據分析」圈選。</p>'
     body+='<p><a href="/knowledge?source=local">上傳文件</a> · <a href="/analysis?sample=local">上傳表格</a> · <a href="/extract">選欄擷取</a></p></aside></div>'
-    body+='<section class="work-card"><h2>模型聊天</h2>'+chat_switch(chat_options,selected_chat)+'</section>'
+    body+='<section class="work-card"><h2>模型聊天</h2>'+chat_switch(chat_options,selected_chat,allow_draft=not cloud_sessions.request_mode.get())+'</section>'
     return layout("/agent","用白話拆解每次回答","看清楚你問什麼、程式查了什麼，以及答案來自哪裡。",body)
 
 
