@@ -17,3 +17,6 @@ wheelhouse/
 # Isolated verification output
 verification-evidence/
 .vercel/
+
+frontend/node_modules/
+frontend/test-results/

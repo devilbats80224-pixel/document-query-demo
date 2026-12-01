@@ -19,7 +19,7 @@ import table_quality
 import local_models
 import model_settings
 from zipfile import BadZipFile
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 from main import clean,report
 app=FastAPI(title="Offline Practice API")
@@ -152,6 +152,13 @@ def clear_table(request:Request):
     local_table.clear(request.cookies.get(local_table.COOKIE))
     r=JSONResponse({"status":"cleared"});r.delete_cookie(local_table.COOKIE)
     return r
+
+@app.get("/assets/knowledge.js", include_in_schema=False)
+def knowledge_module():
+    return FileResponse(Path(__file__).resolve().parent / "assets" / "knowledge.js",
+                        media_type="text/javascript",
+                        headers={"Cache-Control":"no-cache","X-Content-Type-Options":"nosniff"})
+
 
 @app.get("/knowledge",response_class=HTMLResponse)
 def show_knowledge(request: Request,q: str|None=Query(default=None,min_length=1,max_length=250),

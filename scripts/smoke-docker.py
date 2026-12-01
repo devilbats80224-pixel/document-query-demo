@@ -13,6 +13,11 @@ def get(url):
         return r.read().decode()
 
 assert json.loads(get('/health')) == {'status':'ok','mode':'local_offline'}
+asset_path = Path('/app/assets/knowledge.js')
+with http.open(root+'/assets/knowledge.js',timeout=4) as response:
+    assert response.headers.get_content_type() == 'text/javascript'
+    assert response.read() == asset_path.read_bytes()
+assert '<script type="module" src="/assets/knowledge.js">' in get('/knowledge?source=local&mode=bm25')
 pdf = Path('/app/demo/docs/PDF-200.pdf').read_bytes()
 with http.open(Request(root+'/knowledge/files', pdf, headers={'X-Demo-Local':'1',
         'X-Demo-Filename':'PDF-200.pdf','Content-Type':'application/octet-stream'}),timeout=4) as r:

@@ -243,93 +243,8 @@ def local_hybrid(question,chunks,mode):
                     "channels":[name for name,r in (("BM25",lexical_ids),("本機字元向量",vector_ids)) if cid in r]})
     return out
 
-UPLOAD_SCRIPT = """
-<script>
-const form=document.querySelector('#local-upload'),files=document.querySelector('#doc-files'),zone=document.querySelector('#drop-zone'),out=document.querySelector('#upload-status');
-const msg={unsupported_file:'不支援這個檔案類型或檔名。',empty_or_too_large:'檔案是空的或超過上限。',file_over_5mb:'單檔不能超過 5 MB。',duplicate_name:'此檔名已在清單，請先移除舊檔。',library_full:'已到文件或片段上限。',file_could_not_be_parsed:'讀取失敗，請檢查檔案完整性。',ocr_required:'有頁面沒有可靠文字層；本檔未加入查詢。請核對原頁，必要時做 OCR 再上傳。'};
-async function send(items){
-  if(!items.length)return;
-  const button=form.querySelector('button');
-  if(button.disabled)return;
-  button.disabled=true;
-  let ok=0,fail=[];
-  try{
-    for(const f of items){
-      out.textContent='處理中：'+f.name;
-      try{
-        const r=await fetch('/knowledge/files',{method:'POST',headers:{'X-Demo-Local':'1','X-Demo-Filename':encodeURIComponent(f.name),'Content-Type':'application/octet-stream'},body:f});
-        const result=await r.json();
-        if(r.ok){ok++;}else{fail.push(f.name+'：'+(result.review_pages?.length?'第 '+result.review_pages.join('、')+' 頁需核對。':'')+(msg[result.detail]||([413,503].includes(r.status)&&typeof result.detail==='string'?result.detail:'未能讀取文件。')));}
-      }catch{fail.push(f.name+'：目前連不到本機。');}
-    }
-    if(ok){
-      sessionStorage.setItem('doc-upload-message', '已索引 '+ok+' 份。'+fail.join('；'));
-      const u=new URL(location.href);u.searchParams.set('source','local');u.searchParams.delete('q');location.assign(u);
-    }else{out.textContent=fail.join('；');}
-  }finally{button.disabled=false;files.value='';}
-}
-form.addEventListener('submit',e=>{e.preventDefault();send(Array.from(files.files));});
-zone.addEventListener('dragover',e=>{e.preventDefault();zone.classList.add('drop-active');});
-zone.addEventListener('dragleave',()=>zone.classList.remove('drop-active'));
-zone.addEventListener('drop',e=>{e.preventDefault();zone.classList.remove('drop-active');send(Array.from(e.dataTransfer.files));});
-document.querySelectorAll('[data-delete-doc]').forEach(b=>b.addEventListener('click',async()=>{
-  const all=!b.dataset.deleteDoc;
-  if(!window.confirm(all?'確定清除全部暫存文件？原始檔不會被刪除。':'確定移除此暫存文件？原始檔不會被刪除。'))return;
-  b.disabled=true;
-  try{
-    const uri='/knowledge/files'+(all?'':'?name='+encodeURIComponent(b.dataset.deleteDoc));
-    const r=await fetch(uri,{method:'DELETE',headers:{'X-Demo-Local':'1'}});
-    if(!r.ok)throw Error();
-    location.reload();
-  }catch{out.textContent='未能移除，請重新整理再試。';b.disabled=false;}
-}));
-const saved=sessionStorage.getItem('doc-upload-message');
-if(saved){out.textContent=saved;sessionStorage.removeItem('doc-upload-message');}
-</script>"""
+KNOWLEDGE_MODULE = '<script type="module" src="/assets/knowledge.js"></script>'
 
-SEARCH_SCRIPT = """
-<script>
-const searchForm=document.querySelector('#knowledge-search');
-let pendingSearch;
-async function showResults(url){
- if(pendingSearch)pendingSearch.abort();
- const control=new AbortController();pendingSearch=control;
- const root=document.querySelector('#search-results');
- root.setAttribute('aria-busy','true');
- try{
-   const response=await fetch(url.pathname+url.search,{signal:control.signal,cache:'no-store'});
-   if(!response.ok)throw Error('query_failed');
-   const doc=new DOMParser().parseFromString(await response.text(),'text/html');
-   const next=doc.querySelector('#search-results');
-   const nextSources=doc.querySelector('#document-sources');
-   if(!next)throw Error('missing_results');
-   if(control!==pendingSearch)return;
-   const before=window.scrollY;root.replaceWith(next);
-   if(nextSources)document.querySelector('#document-sources')?.replaceWith(nextSources);
-   const nextTabs=doc.querySelector('.document-case-card');
-   if(nextTabs)document.querySelector('.document-case-card')?.replaceWith(nextTabs);
-   history.replaceState(null,'',url.pathname+url.search);
-   if(window.scrollY!==before)window.scrollTo(0,before);
- }catch(e){
-   if(e.name==='AbortError')return;
-   const notice=document.createElement('p');notice.textContent='查詢沒有成功，請再試一次。';root.prepend(notice);
- }finally{root.removeAttribute('aria-busy');}
-}
-searchForm.addEventListener('submit',e=>{
- e.preventDefault();
- const url=new URL('/knowledge',location.origin);
- url.search=new URLSearchParams(new FormData(searchForm));
- showResults(url);
-});
-document.querySelectorAll('[data-knowledge-example]').forEach(link=>link.addEventListener('click',e=>{
- if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
- e.preventDefault();
- const url=new URL(link.href);
- url.searchParams.set('mode',new FormData(searchForm).get('mode'));
- searchForm.elements.q.value=url.searchParams.get('q');
- showResults(url);
-}));
-</script>"""
 
 def max_upload_display():
     return "4 MB" if cloud_sessions.request_mode.get() else "5 MB"
@@ -428,7 +343,7 @@ def knowledge(question,mode,*,source="demo",docs=(),chunks=(),embedding_engine="
     return layout("/knowledge","文件問答","比較三種檢索模式，在同一個畫面核對原文與來源。",body+
                  components(["關鍵字檢索（BM25 排名）","字元向量（TF-IDF）：字元二元組＋餘弦相似度","RRF：只有混合模式才融合排名","pypdf：PDF 原文與頁碼"],
                             "本機字元向量不等於語意 Embedding。選「Qwen3 Embedding」才會用本地模型。本頁不連 RAGFlow 或外部 API。")+
-                 UPLOAD_SCRIPT+SEARCH_SCRIPT)
+                 KNOWLEDGE_MODULE)
 
 
 FIELD_EXAMPLES={"text":"form.txt","pdf":"docs/PDF-200.pdf","docx":"docs/WORD-210.docx"}
