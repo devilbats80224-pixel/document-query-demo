@@ -17,6 +17,7 @@ import local_table
 import generic_analysis
 import table_quality
 import local_models
+import local_catalog
 import model_settings
 from zipfile import BadZipFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
@@ -617,13 +618,34 @@ class LocalModelPrefs(BaseModel):
 class LocalChatRequest(BaseModel):
     model_config=ConfigDict(extra="forbid")
     question:str=Field(min_length=1,max_length=350)
-    model:str|None=Field(default=None,max_length=110)
+    model:str|None=Field(default=None,max_length=220)
 
 @app.get("/models",response_class=HTMLResponse)
 def get_local_models(request:Request):
     status=model_status()
     prefs={"chat":"off","embedding":"character"} if cloud_sessions.request_mode.get() else model_settings.local_load()
     return HTMLResponse(studio.model_picker(prefs,status,chat_options(status["chat"],request=request),selected_chat_model()),headers={"Cache-Control":"no-store"})
+
+class ModelActivation(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    model:str=Field(min_length=1,max_length=220)
+
+
+@app.post("/models/catalog/probe")
+def activate_catalog_model(request:Request,body:ModelActivation):
+    if cloud_sessions.request_mode.get() or request.headers.get("x-demo-local")!="1":
+        raise HTTPException(403,"local_catalog_only")
+    try:local_catalog.activate(body.model)
+    except ValueError as exc:raise HTTPException(503,"local_model_unavailable") from exc
+    return {"status":"checked"}
+
+
+@app.get("/models/catalog")
+def get_local_catalog():
+    if cloud_sessions.request_mode.get():raise HTTPException(403,"local_catalog_only")
+    return JSONResponse({"models":local_catalog.discover(),"builtin_chat":local_models.available("chat")},
+                        headers={"Cache-Control":"no-store"})
+
 
 @app.get("/models/status")
 def get_model_status():
@@ -678,6 +700,9 @@ def try_chat(request:Request,body:LocalChatRequest):
             if not local_models.available("chat"):raise ValueError("local_model_unavailable")
             answer=local_models.chat(body.question)
             label="Qwen2.5-Coder 1.5B"
+        elif requested.startswith(("ollama:","lmstudio:")):
+            if cloud_sessions.request_mode.get():raise ValueError("local_model_unavailable")
+            answer,label=local_catalog.chat(requested,body.question)
         elif ":" in requested:
             provider,model=requested.split(":",1)
             if provider not in local_models.HOSTED_MODELS:raise ValueError("unknown_chat_model")
