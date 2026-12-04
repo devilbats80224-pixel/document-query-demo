@@ -1,4 +1,8 @@
 """Synthetic local model only for isolated Chromium tests."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
 from api_fastapi import app
 import local_catalog
 import local_models
@@ -6,9 +10,27 @@ import local_models
 local_models.available = lambda kind: kind == "chat"
 local_models.chat = lambda question: "收到：" + question
 
-fixture_models = {"gemma-fixture:v1": True, "second-fixture:v1": True, "cold-fixture:v1": False}
-local_catalog._transport = lambda: ("127.0.0.1", None)
-local_catalog._ollama_disk = lambda root: set(fixture_models)
+fixture_models = {"FixtureOrg/gemma-fixture:v1": True, "second-fixture:v1": True, "cold-fixture:v1": False}
+_fixture_store = TemporaryDirectory(prefix="demo-model-fixture-")
+root = Path(_fixture_store.name)
+(root / "blobs").mkdir()
+digest = "sha256:" + "a" * 64
+(root / "blobs" / digest.replace(":", "-")).touch()
+
+
+def fixture_manifest(name):
+    base, tag = name.split(":", 1)
+    namespace, model = base.split("/") if "/" in base else ("library", base)
+    return root / "manifests" / "registry.ollama.ai" / namespace / model / tag
+
+
+for fixture_name in fixture_models:
+    record = fixture_manifest(fixture_name)
+    record.parent.mkdir(parents=True)
+    record.write_text(json.dumps({"layers": [
+        {"digest": digest, "mediaType": "application/vnd.ollama.image.model"},
+    ]}))
+local_catalog._transport = lambda: ("127.0.0.1", root)
 
 def fixture_model_http(host,port,path,data=None,*,timeout=1):
     assert host=="127.0.0.1"
@@ -33,5 +55,6 @@ local_catalog._json=fixture_model_http
 
 @app.post("/__fixture/models/drop")
 def drop_fixture_model():
-    fixture_models.pop("gemma-fixture:v1",None)
+    fixture_models.pop("FixtureOrg/gemma-fixture:v1",None)
+    fixture_manifest("FixtureOrg/gemma-fixture:v1").unlink(missing_ok=True)
     return {"dropped":True}

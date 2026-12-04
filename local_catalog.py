@@ -44,10 +44,15 @@ def _name(value):
 
 def _ollama_disk(root):
     result=set()
-    for entry in sorted((root/"manifests"/"registry.ollama.ai"/"library").glob("*/*"))[:128]:
+    registry=root/"manifests"/"registry.ollama.ai"
+    trusted_root=root.resolve()
+    for entry in sorted(registry.glob("*/*/*"))[:128]:
         try:
-            name=entry.parent.name+":"+entry.name
-            if not _name(name) or entry.is_symlink() or not entry.resolve().is_relative_to(root.resolve()) or entry.stat().st_size>2_000_000:
+            namespace, model, tag=entry.relative_to(registry).parts
+            name=(model if namespace=="library" else namespace+"/"+model)+":"+tag
+            if any(node.is_symlink() for node in (entry.parent,entry.parent.parent,registry,registry.parent)):
+                continue
+            if not _name(name) or entry.is_symlink() or not entry.resolve().is_relative_to(trusted_root) or entry.stat().st_size>2_000_000:
                 continue
             manifest=json.loads(entry.read_text())
             layers=manifest.get("layers")
@@ -57,7 +62,7 @@ def _ollama_disk(root):
                     if item.get("mediaType") in ("application/vnd.ollama.image.model","application/vnd.ollama.image.tensor")]
             blobs=[root/"blobs"/item["digest"].replace(":","-") for item in models
                    if isinstance(item.get("digest"),str) and DIGEST.fullmatch(item["digest"])]
-            if models and len(models)==len(blobs) and all(x.is_file() and x.resolve().is_relative_to(root.resolve()) for x in blobs):
+            if models and len(models)==len(blobs) and all(x.is_file() and x.resolve().is_relative_to(trusted_root) for x in blobs):
                 result.add(name)
         except (OSError,ValueError,AttributeError,TypeError):
             continue

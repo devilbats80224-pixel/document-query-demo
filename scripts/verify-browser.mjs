@@ -233,7 +233,7 @@ try {
   if (modelFixture) {
     await cmd('Page.navigate',{url:base+'/models'});
     await until(()=>run("document.readyState==='complete' && !!document.querySelector('#chat-question')"),'local model page');
-    await until(()=>run("document.querySelector('[value=\"ollama:gemma-fixture:v1\"]') && !document.querySelector('[data-refresh-catalog]').disabled"),'catalog initial probe completes');
+    await until(()=>run("document.querySelector('[value=\"ollama:FixtureOrg/gemma-fixture:v1\"]') && !document.querySelector('[data-refresh-catalog]').disabled"),'catalog initial probe completes');
     assert.equal(await run("[...document.querySelectorAll('main form input')].filter(input=>input.maxLength===350).length"),1,'Only one local chat input is allowed');
     assert.equal(await run("document.querySelector('#chat-question').disabled"),false,'Draft can be typed before choosing a model');
     assert.equal(await run("document.querySelector('[data-chat-switch] button').disabled"),true,'Submit is disabled until choosing an available model');
@@ -250,18 +250,18 @@ try {
     await run("document.querySelector('[data-activate-models] button').click()");
     await until(()=>run(`document.querySelector('[value="ollama:cold-fixture:v1"]')?.disabled===false`),'manual cold model activates and is now selectable');
     await cmd('Page.navigate',{url:base+'/agent'});
-    await until(()=>run(`document.readyState==='complete' && document.querySelector('[value="ollama:gemma-fixture:v1"]')?.disabled===false && !document.querySelector('[data-refresh-catalog]').disabled`),'Agent shares runtime catalog');
+    await until(()=>run(`document.readyState==='complete' && document.querySelector('[value="ollama:FixtureOrg/gemma-fixture:v1"]')?.disabled===false && !document.querySelector('[data-refresh-catalog]').disabled`),'Agent shares runtime catalog');
     await run(`{const p=document.querySelector('#chat-switch');p.value='';p.dispatchEvent(new Event('change',{bubbles:true}));}`);
     await tap('#chat-question');
     await cmd('Input.insertText',{text:'已選的模型才回答'});
-    await run(`{const p=document.querySelector('#chat-switch');p.value='ollama:gemma-fixture:v1';p.dispatchEvent(new Event('change',{bubbles:true}));}`);
+    await run(`{const p=document.querySelector('#chat-switch');p.value='ollama:FixtureOrg/gemma-fixture:v1';p.dispatchEvent(new Event('change',{bubbles:true}));}`);
     await tap('[data-chat-switch] button');
-    await until(()=>run(`document.querySelector('[data-generated-chat]').textContent==='gemma-fixture:v1：已選的模型才回答' && document.querySelector('[data-used-chat]').textContent.includes('gemma-fixture:v1（Ollama）')`),'dispatch only to exact selected Ollama model');
+    await until(()=>run(`document.querySelector('[data-generated-chat]').textContent==='FixtureOrg/gemma-fixture:v1：已選的模型才回答' && document.querySelector('[data-used-chat]').textContent.includes('FixtureOrg/gemma-fixture:v1（Ollama）')`),'dispatch only to exact selected Ollama model');
     assert(await run("fetch('/__fixture/models/drop',{method:'POST'}).then(r=>r.ok)"));
     await tap('[data-chat-switch] button');
     await until(()=>run(`document.querySelector('[data-generated-chat]').textContent.includes('目前不可用') && document.querySelector('[data-used-chat]').textContent==='本次實際使用：尚未生成'`),'disappearing provider cannot silently switch');
     await tap('[data-refresh-catalog]');
-    await until(()=>run(`document.querySelector('[value="ollama:gemma-fixture:v1"]')?.disabled && document.querySelector('[value="ollama:second-fixture:v1"]')?.disabled===false && !document.querySelector('[data-refresh-catalog]').disabled`),'refresh keeps other models but disables gone selection');
+    await until(()=>run(`document.querySelector('[value="ollama:FixtureOrg/gemma-fixture:v1"]')?.disabled && document.querySelector('[value="ollama:second-fixture:v1"]')?.disabled===false && !document.querySelector('[data-refresh-catalog]').disabled`),'refresh keeps other models but disables gone selection');
     assert(await run(`document.querySelector('#chat-question').value==='已選的模型才回答' && document.querySelector('[data-chat-switch] button').disabled`));
     writes.discoveredModels='original Models and Agent share catalog; two ready, unloaded disabled, explicit activation, exact reply, disappearance without fallback, refresh preserves draft';
 

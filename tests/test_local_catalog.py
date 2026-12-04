@@ -56,3 +56,35 @@ class CatalogBoundary(unittest.TestCase):
                 local_catalog.activate("ollama:cold:v1")  # fixture replies with the wrong identity
             with self.assertRaises(ValueError):
                 local_catalog.activate("ollama:https://arbitrary.invalid")
+
+    def test_ollama_namespaced_manifest_is_offline_then_chat_selectable(self):
+        name="MyOrg/MyModel:Q4"
+        with TemporaryDirectory() as d:
+            root=Path(d)
+            record=root/"manifests/registry.ollama.ai/MyOrg/MyModel/Q4"
+            record.parent.mkdir(parents=True)
+            (root/"blobs").mkdir()
+            digest="sha256:"+"a"*64
+            record.write_text(json.dumps({"layers":[{"digest":digest,"mediaType":"application/vnd.ollama.image.model"}]}))
+            (root/"blobs"/digest.replace(":","-")).touch()
+            online=False
+            calls=[]
+            def wire(_host, _port, path, data=None, **_):
+                if not online:
+                    return {}
+                if path in ("/api/tags","/api/ps"):
+                    return {"models":[{"name":name},{"name":"Ghost/Absent:Q4"}]}
+                if path=="/api/show":
+                    self.assertEqual(data["model"],name)
+                    return {"capabilities":["completion"]}
+                if path=="/api/chat":
+                    calls.append(data["model"])
+                    return {"model":name,"message":{"content":"fixture response"}}
+                return {}
+            with patch.object(local_catalog,"_transport",return_value=("127.0.0.1",root)), \
+                 patch.object(local_catalog,"_json",side_effect=wire):
+                self.assertEqual([(x["label"],x["state"]) for x in local_catalog.discover()],[(name,"offline")])
+                online=True
+                self.assertEqual([(x["label"],x["state"]) for x in local_catalog.discover(probe=False)],[(name,"loaded")])
+                self.assertEqual(local_catalog.chat("ollama:"+name,"test")[0],"fixture response")
+                self.assertEqual(calls,[name])
