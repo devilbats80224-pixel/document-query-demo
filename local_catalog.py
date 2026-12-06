@@ -86,6 +86,15 @@ def _chat(host, runtime, name, messages, *, probe=False, timeout=None):
     return text.strip()
 
 
+def _lm_models(host):
+    for item in _rows(_json(host, 1234, "/api/v1/models"), "models"):
+        key = item.get("key")
+        kind = {"llm": "chat", "embedding": "embedding"}.get(str(item.get("type")))
+        if kind and _name(key) and item.get("format") in ("gguf", "mlx"):
+            instances = [x["id"] for x in _rows(item, "loaded_instances") if _name(x.get("id"))]
+            yield key, kind, instances
+
+
 def discover(*, probe=True):
     scope=_transport()
     if scope is None:
@@ -110,12 +119,7 @@ def discover(*, probe=True):
         return {"id":"ollama:"+name,"label":name,"provider":"Ollama","kinds":kinds,"state":state}
     with ThreadPoolExecutor(max_workers=8) as pool:
         rows=list(pool.map(ollama,sorted(disk)))
-    for item in _rows(_json(host,1234,"/api/v1/models"),"models"):
-        key=item.get("key")
-        kind={"llm":"chat","embedding":"embedding"}.get(str(item.get("type")))
-        if not kind or not _name(key) or item.get("format") not in ("gguf","mlx"):
-            continue
-        instances=[x["id"] for x in _rows(item,"loaded_instances") if _name(x.get("id"))]
+    for key, kind, instances in _lm_models(host):
         for name in instances or [key]:
             rows.append({"id":"lmstudio:"+name,"label":name,"provider":"LM Studio","kinds":[kind],
                          "state":"loaded" if instances else "installed"})
@@ -152,4 +156,13 @@ def activate(selected):
         raise ValueError("local_model_unavailable")
     host,_=scope
     runtime,name=selected.split(":",1)
+    if runtime == "lmstudio":
+        result = _json(host, 1234, "/api/v1/models/load", {"model": name}, timeout=40)
+        instance = result.get("instance_id")
+        if result.get("status") != "loaded" or result.get("type") != "llm" or not _name(instance):
+            raise ValueError("local_model_unavailable")
+        owners = [(key, kind) for key, kind, instances in _lm_models(host) if instance in instances]
+        if owners != [(name, "chat")]:
+            raise ValueError("local_model_unavailable")
+        name = instance
     _chat(host,runtime,name,[{"role":"user","content":"Reply OK."}],probe=True,timeout=40)

@@ -13,6 +13,11 @@ local_models.chat = lambda question: "收到：" + question
 fixture_models = {"FixtureOrg/gemma-fixture:v1": True, "second-fixture:v1": True, "cold-fixture:v1": False}
 fixture_models.update({f"zz-fixture-{i:02}:v1": False for i in range(22)})
 LM_STUDIO_FIXTURE = "studio-fixture:Q4"
+LM_STUDIO_COLD = "studio-cold:Q4"
+LM_STUDIO_INSTANCE = "studio-cold-instance:Q4"
+LM_STUDIO_FAIL = "studio-load-failed:Q4"
+_lm_instances = {LM_STUDIO_FIXTURE: LM_STUDIO_FIXTURE, LM_STUDIO_COLD: None, LM_STUDIO_FAIL: None}
+_lm_load_calls = []
 _fixture_store = TemporaryDirectory(prefix="demo-model-fixture-")
 root = Path(_fixture_store.name)
 (root / "blobs").mkdir()
@@ -37,12 +42,21 @@ local_catalog._transport = lambda: ("127.0.0.1", root)
 def fixture_model_http(host,port,path,data=None,*,timeout=1):
     assert host=="127.0.0.1"
     if port==1234:
-        if path=="/api/v1/models":
-            return {"models":[{"key":LM_STUDIO_FIXTURE,"type":"llm","format":"gguf",
-                              "loaded_instances":[{"id":LM_STUDIO_FIXTURE}]}]}
-        if path=="/v1/chat/completions" and data["model"]==LM_STUDIO_FIXTURE:
-            content=data["messages"][-1]["content"]
-            return {"model":LM_STUDIO_FIXTURE,"choices":[{"message":{"content":LM_STUDIO_FIXTURE+"："+content}}]}
+        if path == "/api/v1/models":
+            return {"models": [{"key": key, "type": "llm", "format": "gguf",
+                                "loaded_instances": [{"id": instance}] if instance else []}
+                               for key, instance in _lm_instances.items()]}
+        if path == "/api/v1/models/load":
+            key = data["model"]
+            _lm_load_calls.append(key)
+            if key == LM_STUDIO_COLD and not _lm_instances[key]:
+                _lm_instances[key] = LM_STUDIO_INSTANCE
+                return {"status": "loaded", "type": "llm", "instance_id": LM_STUDIO_INSTANCE}
+        if path == "/v1/chat/completions":
+            name = data["model"]
+            if name in _lm_instances.values():
+                content = data["messages"][-1]["content"]
+                return {"model": name, "choices": [{"message": {"content": name + "：" + content}}]}
         return {}
     if port!=11434:
         return {}
@@ -68,3 +82,8 @@ def drop_fixture_model():
     fixture_models.pop("FixtureOrg/gemma-fixture:v1",None)
     fixture_manifest("FixtureOrg/gemma-fixture:v1").unlink(missing_ok=True)
     return {"dropped":True}
+
+
+@app.get("/__fixture/models/lm-load-calls")
+def fixture_lm_load_calls():
+    return _lm_load_calls

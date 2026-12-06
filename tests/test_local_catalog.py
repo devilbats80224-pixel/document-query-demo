@@ -121,5 +121,52 @@ class CatalogBoundary(unittest.TestCase):
                              {"ollama:"+n for n in names})
             self.assertEqual(probes, [(loaded_lm,3)])
             self.assertEqual(local_catalog.chat("lmstudio:"+loaded_lm,"test")[0], "correct instance")
-            local_catalog.activate("lmstudio:"+installed_lm)
-            self.assertEqual(probes, [(loaded_lm,3),(loaded_lm,25),(installed_lm,40)])
+            self.assertEqual(probes, [(loaded_lm,3),(loaded_lm,25)])
+
+    def test_lm_studio_manual_load_without_jit_attests_exact_instance(self):
+        key, instance = "studio-local:Q4", "studio-instance:Q4"
+        for outcome in ("success", "load_failed", "wrong_owner", "wrong_reply"):
+            with self.subTest(outcome=outcome):
+                requests = []
+                loaded = False
+
+                def wire(host, port, path, data=None, **kwargs):
+                    nonlocal loaded
+                    self.assertEqual(host, "127.0.0.1")
+                    if port == 11434:
+                        return {}
+                    requests.append((path, data))
+                    if path == "/api/v1/models":
+                        return {"models": [
+                            {"key": key, "type": "llm", "format": "gguf", "loaded_instances":
+                             [{"id": instance}] if loaded and outcome != "wrong_owner" else []},
+                            {"key": "another-model", "type": "llm", "format": "gguf", "loaded_instances":
+                             [{"id": instance}] if loaded and outcome == "wrong_owner" else []},
+                        ]}
+                    if path == "/api/v1/models/load":
+                        self.assertEqual(data, {"model": key})
+                        if outcome == "load_failed":
+                            return {}
+                        loaded = True
+                        return {"status": "loaded", "type": "llm", "instance_id": instance}
+                    if path == "/v1/chat/completions" and loaded and data["model"] == instance:
+                        return {"model": key if outcome == "wrong_reply" else instance,
+                                "choices": [{"message": {"content": "OK"}}]}
+                    return {}
+
+                with patch.object(local_catalog, "_transport", return_value=("127.0.0.1", None)), \
+                     patch.object(local_catalog, "_ollama_disk", return_value=set()), \
+                     patch.object(local_catalog, "_json", side_effect=wire):
+                    self.assertEqual(local_catalog.discover()[0]["state"], "installed")
+                    self.assertEqual(requests, [("/api/v1/models", None)])
+                    if outcome == "success":
+                        local_catalog.activate("lmstudio:" + key)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "local_model_unavailable"):
+                            local_catalog.activate("lmstudio:" + key)
+                    self.assertEqual([data for path, data in requests if path.endswith("/load")], [{"model": key}])
+                    self.assertEqual([data["model"] for path, data in requests if path.endswith("/completions")],
+                                     [instance] if outcome in ("success", "wrong_reply") else [])
+                    if outcome == "success":
+                        self.assertEqual(local_catalog.chat("lmstudio:" + instance, "test"),
+                                         ("OK", instance + "（LM Studio）"))
