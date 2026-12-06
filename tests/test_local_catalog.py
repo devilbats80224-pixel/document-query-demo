@@ -88,3 +88,38 @@ class CatalogBoundary(unittest.TestCase):
                 self.assertEqual([(x["label"],x["state"]) for x in local_catalog.discover(probe=False)],[(name,"loaded")])
                 self.assertEqual(local_catalog.chat("ollama:"+name,"test")[0],"fixture response")
                 self.assertEqual(calls,[name])
+
+    def test_ollama_inventory_does_not_hide_a_distinct_lm_studio_model(self):
+        names = [f"local{i:02}:Q4" for i in range(25)]
+        loaded_lm = "studio-chat:Q4"
+        installed_lm = "studio-on-disk:Q4"
+        probes = []
+        def wire(_host, port, path, data=None, **kwargs):
+            if (port, path) == (11434, "/api/tags"):
+                return {"models": [{"name": n} for n in names]}
+            if (port, path) == (11434, "/api/ps"):
+                return {"models": []}
+            if (port, path) == (11434, "/api/show"):
+                return {"capabilities": ["completion"]}
+            if (port, path) == (1234, "/api/v1/models"):
+                return {"models": [
+                    {"key":"studio-key","type":"llm","format":"gguf",
+                     "loaded_instances":[{"id":loaded_lm}]},
+                    {"key":installed_lm,"type":"llm","format":"gguf","loaded_instances":[]},
+                ]}
+            if (port, path) == (1234, "/v1/chat/completions"):
+                probes.append((data["model"],kwargs["timeout"]))
+                return {"model":data["model"],"choices":[{"message":{"content":"correct instance"}}]}
+            raise AssertionError((port,path))
+        with patch.object(local_catalog, "_transport", return_value=("127.0.0.1", None)), \
+             patch.object(local_catalog, "_ollama_disk", return_value=set(names)), \
+             patch.object(local_catalog, "_json", side_effect=wire):
+            rows = {x["id"]:x["state"] for x in local_catalog.discover()}
+            self.assertEqual(rows.get("lmstudio:"+loaded_lm), "available")
+            self.assertEqual(rows.get("lmstudio:"+installed_lm), "installed")
+            self.assertEqual({k for k in rows if k.startswith("ollama:")},
+                             {"ollama:"+n for n in names})
+            self.assertEqual(probes, [(loaded_lm,3)])
+            self.assertEqual(local_catalog.chat("lmstudio:"+loaded_lm,"test")[0], "correct instance")
+            local_catalog.activate("lmstudio:"+installed_lm)
+            self.assertEqual(probes, [(loaded_lm,3),(loaded_lm,25),(installed_lm,40)])

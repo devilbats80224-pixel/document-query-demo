@@ -35,3 +35,9 @@ Protocol references:
 The catalog checks Ollama local manifest/blob custody without reading model
 weights, then verifies capabilities with /api/show rather than assuming
 /api/tags has them. No caller supplies any destination host/API key.
+
+### Catalog coverage across both providers
+
+基於 Document Query Demo #12 的 `bf5d0939c7e3d56352535d35a2ccfb7611b39225`。先前 Ollama 與合併後清單各有 24 筆截斷，足量的 Ollama 本機項目會把 LM Studio 的已載入模型排除。這次只去掉這兩個截斷，兩個來源原本的輸入邊界、8 個並行探測、連線端點限制、原模型名稱核對與不自動載入都不變。
+
+隔離回歸以 25 個 Ollama 磁碟項目和 LM Studio 模型覆蓋清單、核對已載入與未載入、按明確選擇向原模型送出請求。未使用任何實際模型、憑證、Vercel 或部署入口。本機隔離測試不代表這個候選已通過 GitHub Actions 或已換上正式版。

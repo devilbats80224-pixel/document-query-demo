@@ -11,6 +11,8 @@ local_models.available = lambda kind: kind == "chat"
 local_models.chat = lambda question: "收到：" + question
 
 fixture_models = {"FixtureOrg/gemma-fixture:v1": True, "second-fixture:v1": True, "cold-fixture:v1": False}
+fixture_models.update({f"zz-fixture-{i:02}:v1": False for i in range(22)})
+LM_STUDIO_FIXTURE = "studio-fixture:Q4"
 _fixture_store = TemporaryDirectory(prefix="demo-model-fixture-")
 root = Path(_fixture_store.name)
 (root / "blobs").mkdir()
@@ -34,10 +36,18 @@ local_catalog._transport = lambda: ("127.0.0.1", root)
 
 def fixture_model_http(host,port,path,data=None,*,timeout=1):
     assert host=="127.0.0.1"
+    if port==1234:
+        if path=="/api/v1/models":
+            return {"models":[{"key":LM_STUDIO_FIXTURE,"type":"llm","format":"gguf",
+                              "loaded_instances":[{"id":LM_STUDIO_FIXTURE}]}]}
+        if path=="/v1/chat/completions" and data["model"]==LM_STUDIO_FIXTURE:
+            content=data["messages"][-1]["content"]
+            return {"model":LM_STUDIO_FIXTURE,"choices":[{"message":{"content":LM_STUDIO_FIXTURE+"："+content}}]}
+        return {}
     if port!=11434:
         return {}
     if path=="/api/tags":
-        return {"models":[{"name":name} for name in fixture_models]}
+        return {"models":[{"name":name} for name in fixture_models if not name.startswith("zz-fixture-")]}
     if path=="/api/ps":
         return {"models":[{"name":name} for name,loaded in fixture_models.items() if loaded]}
     if path=="/api/show":

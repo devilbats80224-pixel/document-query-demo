@@ -109,7 +109,7 @@ def discover(*, probe=True):
                "offline" if "models" not in tags else "unverified")
         return {"id":"ollama:"+name,"label":name,"provider":"Ollama","kinds":kinds,"state":state}
     with ThreadPoolExecutor(max_workers=8) as pool:
-        rows=list(pool.map(ollama,sorted(disk)[:24]))
+        rows=list(pool.map(ollama,sorted(disk)))
     for item in _rows(_json(host,1234,"/api/v1/models"),"models"):
         key=item.get("key")
         kind={"llm":"chat","embedding":"embedding"}.get(str(item.get("type")))
@@ -129,7 +129,8 @@ def discover(*, probe=True):
                 row["state"]="probe_failed"
         return row
     with ThreadPoolExecutor(max_workers=8) as pool:
-        return list(pool.map(verify, rows[:24]))
+        # Each source already bounds its input. A combined cap must not hide a provider.
+        return list(pool.map(verify, rows))
 
 
 def chat(selected,question):
