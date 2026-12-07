@@ -233,6 +233,7 @@ try {
   if (modelFixture) {
     await cmd('Page.navigate',{url:base+'/models'});
     await until(()=>run("document.readyState==='complete' && !!document.querySelector('#chat-question')"),'local model page');
+    await until(()=>run("document.querySelector('[value=\"ollama:FixtureOrg/gemma-fixture:v1\"]') && !document.querySelector('[data-refresh-catalog]').disabled"),'catalog initial probe completes');
     assert.equal(await run("[...document.querySelectorAll('main form input')].filter(input=>input.maxLength===350).length"),1,'Only one local chat input is allowed');
     assert.equal(await run("document.querySelector('#chat-question').disabled"),false,'Draft can be typed before choosing a model');
     assert.equal(await run("document.querySelector('[data-chat-switch] button').disabled"),true,'Submit is disabled until choosing an available model');
@@ -245,6 +246,44 @@ try {
     await until(()=>run("document.querySelector('[data-generated-chat]').textContent==='收到：僅在本機回答'"),'local model submits existing draft');
     assert.match(await run("document.querySelector('[data-used-chat]').textContent"),/Qwen/);
     writes.modelTrial='Editable without selection; submit blocked until selection; exact reply and actual model verified.';
+    assert(await run(`[...document.querySelectorAll('#chat-switch option')].some(o=>o.value==='ollama:cold-fixture:v1'&&o.disabled&&o.textContent.includes('未載入'))`));
+    await run("document.querySelector('[data-activate-models] button').click()");
+    await until(()=>run(`document.querySelector('[value="ollama:cold-fixture:v1"]')?.disabled===false`),'manual cold model activates and is now selectable');
+    await until(()=>run(`document.querySelector('[value="lmstudio:studio-fixture:Q4"]')?.disabled===false && document.querySelector('[data-local-catalog]').textContent.includes("zz-fixture-21:v1")`),'both providers and the later disk-only inventory entry are visible');
+    await run(`{const p=document.querySelector('#chat-switch');p.value='lmstudio:studio-fixture:Q4';p.dispatchEvent(new Event('change',{bubbles:true}));}`);
+    await tap('[data-chat-switch] button');
+    await until(()=>run(`document.querySelector('[data-generated-chat]').textContent==='studio-fixture:Q4：僅在本機回答' && document.querySelector('[data-used-chat]').textContent.includes('studio-fixture:Q4（LM Studio）')`),'dispatch only to exact selected LM Studio instance');
+    const localLoadCalls = () => run("fetch('/__fixture/models/lm-load-calls').then(r=>r.json())");
+    const lmButton = label => run(`[...document.querySelectorAll('[data-activate-models] button')].find(b=>b.textContent==='載入並測試 '+${JSON.stringify(label)}).click()`);
+    assert.deepEqual(await localLoadCalls(), [], 'Browsing and other model operations never load an LM Studio model');
+    assert(await run(`document.querySelector('[value="lmstudio:studio-cold:Q4"]')?.disabled===true`));
+    await lmButton('studio-load-failed:Q4');
+    await until(()=>run(`document.querySelector('[data-local-catalog]').textContent.includes('沒有啟用') && document.querySelector('[value="lmstudio:studio-load-failed:Q4"]')?.disabled`),'failed native load stays disabled');
+    await lmButton('studio-cold:Q4');
+    await until(()=>run(`document.querySelector('[value="lmstudio:studio-cold-instance:Q4"]')?.disabled===false && !document.querySelector('[value="lmstudio:studio-cold:Q4"]')`),'JIT-off LM Studio explicitly loads the selected model and lists its instance');
+    assert.deepEqual(await localLoadCalls(), ['studio-load-failed:Q4','studio-cold:Q4']);
+    await run(`{const p=document.querySelector('#chat-switch');p.value='lmstudio:studio-cold-instance:Q4';p.dispatchEvent(new Event('change',{bubbles:true}));}`);
+    await tap('[data-chat-switch] button');
+    await until(()=>run(`document.querySelector('[data-generated-chat]').textContent==='studio-cold-instance:Q4：僅在本機回答' && document.querySelector('[data-used-chat]').textContent.includes('studio-cold-instance:Q4（LM Studio）')`),'chat only with the newly verified loaded instance');
+    assert.deepEqual(await run("fetch('/__fixture/models/lm-cold-timeouts').then(r=>r.json())"), [40,25],
+      'Slow exact instance uses its completed activation proof, without an immediate short catalog probe');
+    writes.lmStudioColdActivation='No implicit loads; JIT off, failed load stays disabled, four-second activation and chat with the exact loaded instance';
+    await cmd('Page.navigate',{url:base+'/agent'});
+    await until(()=>run(`document.readyState==='complete' && document.querySelector('[value="ollama:FixtureOrg/gemma-fixture:v1"]')?.disabled===false && !document.querySelector('[data-refresh-catalog]').disabled`),'Agent shares runtime catalog');
+    await run(`{const p=document.querySelector('#chat-switch');p.value='';p.dispatchEvent(new Event('change',{bubbles:true}));}`);
+    await tap('#chat-question');
+    await cmd('Input.insertText',{text:'已選的模型才回答'});
+    await run(`{const p=document.querySelector('#chat-switch');p.value='ollama:FixtureOrg/gemma-fixture:v1';p.dispatchEvent(new Event('change',{bubbles:true}));}`);
+    await tap('[data-chat-switch] button');
+    await until(()=>run(`document.querySelector('[data-generated-chat]').textContent==='FixtureOrg/gemma-fixture:v1：已選的模型才回答' && document.querySelector('[data-used-chat]').textContent.includes('FixtureOrg/gemma-fixture:v1（Ollama）')`),'dispatch only to exact selected Ollama model');
+    assert(await run("fetch('/__fixture/models/drop',{method:'POST'}).then(r=>r.ok)"));
+    await tap('[data-chat-switch] button');
+    await until(()=>run(`document.querySelector('[data-generated-chat]').textContent.includes('目前不可用') && document.querySelector('[data-used-chat]').textContent==='本次實際使用：尚未生成'`),'disappearing provider cannot silently switch');
+    await tap('[data-refresh-catalog]');
+    await until(()=>run(`document.querySelector('[value="ollama:FixtureOrg/gemma-fixture:v1"]')?.disabled && document.querySelector('[value="ollama:second-fixture:v1"]')?.disabled===false && !document.querySelector('[data-refresh-catalog]').disabled`),'refresh keeps other models but disables gone selection');
+    assert(await run(`document.querySelector('#chat-question').value==='已選的模型才回答' && document.querySelector('[data-chat-switch] button').disabled`));
+    writes.discoveredModels='original Models and Agent share catalog; both providers listed with 25 Ollama manifests, unloaded disabled, explicit activation, exact replies, disappearance without fallback, refresh preserves draft';
+
   } else {
     await cmd('Page.navigate',{url:base+'/analysis'});
     await until(()=>run("document.readyState==='complete' && location.pathname==='/analysis'"),'calc setup');
