@@ -635,9 +635,9 @@ class ModelActivation(BaseModel):
 def activate_catalog_model(request:Request,body:ModelActivation):
     if cloud_sessions.request_mode.get() or request.headers.get("x-demo-local")!="1":
         raise HTTPException(403,"local_catalog_only")
-    try:local_catalog.activate(body.model)
+    try:ready=local_catalog.activate(body.model)
     except ValueError as exc:raise HTTPException(503,"local_model_unavailable") from exc
-    return {"status":"checked"}
+    return JSONResponse({"status":"checked","model":ready},headers={"Cache-Control":"no-store"})
 
 
 @app.get("/models/catalog")

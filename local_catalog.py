@@ -156,6 +156,7 @@ def activate(selected):
         raise ValueError("local_model_unavailable")
     host,_=scope
     runtime,name=selected.split(":",1)
+    requested_name = name
     if runtime == "lmstudio":
         result = _json(host, 1234, "/api/v1/models/load", {"model": name}, timeout=40)
         instance = result.get("instance_id")
@@ -166,3 +167,15 @@ def activate(selected):
             raise ValueError("local_model_unavailable")
         name = instance
     _chat(host,runtime,name,[{"role":"user","content":"Reply OK."}],probe=True,timeout=40)
+    # The activation reply is evidence only for an instance still owned by
+    # the requested local model. Never replace it with a shorter probe.
+    if runtime == "lmstudio":
+        owners = [(key, kind) for key, kind, instances in _lm_models(host) if name in instances]
+        if owners != [(requested_name, "chat")]:
+            raise ValueError("local_model_unavailable")
+        return {"id":"lmstudio:"+name,"label":name,"provider":"LM Studio","kinds":["chat"],"state":"available"}
+    ready = [row for row in discover(probe=False)
+             if row["id"]==selected and row["state"]=="loaded" and "chat" in row["kinds"]]
+    if len(ready)!=1:
+        raise ValueError("local_model_unavailable")
+    return {**ready[0], "state":"available"}

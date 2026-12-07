@@ -265,7 +265,9 @@ try {
     await run(`{const p=document.querySelector('#chat-switch');p.value='lmstudio:studio-cold-instance:Q4';p.dispatchEvent(new Event('change',{bubbles:true}));}`);
     await tap('[data-chat-switch] button');
     await until(()=>run(`document.querySelector('[data-generated-chat]').textContent==='studio-cold-instance:Q4：僅在本機回答' && document.querySelector('[data-used-chat]').textContent.includes('studio-cold-instance:Q4（LM Studio）')`),'chat only with the newly verified loaded instance');
-    writes.lmStudioColdActivation='No implicit loads; JIT off, failed load stays disabled, one explicit cold load and exact loaded instance replies';
+    assert.deepEqual(await run("fetch('/__fixture/models/lm-cold-timeouts').then(r=>r.json())"), [40,25],
+      'Slow exact instance uses its completed activation proof, without an immediate short catalog probe');
+    writes.lmStudioColdActivation='No implicit loads; JIT off, failed load stays disabled, four-second activation and chat with the exact loaded instance';
     await cmd('Page.navigate',{url:base+'/agent'});
     await until(()=>run(`document.readyState==='complete' && document.querySelector('[value="ollama:FixtureOrg/gemma-fixture:v1"]')?.disabled===false && !document.querySelector('[data-refresh-catalog]').disabled`),'Agent shares runtime catalog');
     await run(`{const p=document.querySelector('#chat-switch');p.value='';p.dispatchEvent(new Event('change',{bubbles:true}));}`);

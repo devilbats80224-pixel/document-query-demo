@@ -125,7 +125,7 @@ class CatalogBoundary(unittest.TestCase):
 
     def test_lm_studio_manual_load_without_jit_attests_exact_instance(self):
         key, instance = "studio-local:Q4", "studio-instance:Q4"
-        for outcome in ("success", "load_failed", "wrong_owner", "wrong_reply"):
+        for outcome in ("success", "load_failed", "wrong_owner", "wrong_reply", "unloaded_after_probe"):
             with self.subTest(outcome=outcome):
                 requests = []
                 loaded = False
@@ -150,6 +150,8 @@ class CatalogBoundary(unittest.TestCase):
                         loaded = True
                         return {"status": "loaded", "type": "llm", "instance_id": instance}
                     if path == "/v1/chat/completions" and loaded and data["model"] == instance:
+                        if outcome == "unloaded_after_probe":
+                            loaded = False
                         return {"model": key if outcome == "wrong_reply" else instance,
                                 "choices": [{"message": {"content": "OK"}}]}
                     return {}
@@ -160,13 +162,16 @@ class CatalogBoundary(unittest.TestCase):
                     self.assertEqual(local_catalog.discover()[0]["state"], "installed")
                     self.assertEqual(requests, [("/api/v1/models", None)])
                     if outcome == "success":
-                        local_catalog.activate("lmstudio:" + key)
+                        self.assertEqual(local_catalog.activate("lmstudio:" + key), {
+                            "id": "lmstudio:" + instance, "label": instance, "provider": "LM Studio",
+                            "kinds": ["chat"], "state": "available",
+                        })
                     else:
                         with self.assertRaisesRegex(ValueError, "local_model_unavailable"):
                             local_catalog.activate("lmstudio:" + key)
                     self.assertEqual([data for path, data in requests if path.endswith("/load")], [{"model": key}])
                     self.assertEqual([data["model"] for path, data in requests if path.endswith("/completions")],
-                                     [instance] if outcome in ("success", "wrong_reply") else [])
+                                     [instance] if outcome in ("success", "wrong_reply", "unloaded_after_probe") else [])
                     if outcome == "success":
                         self.assertEqual(local_catalog.chat("lmstudio:" + instance, "test"),
                                          ("OK", instance + "（LM Studio）"))

@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import sleep
 
 from api_fastapi import app
 import local_catalog
@@ -18,6 +19,7 @@ LM_STUDIO_INSTANCE = "studio-cold-instance:Q4"
 LM_STUDIO_FAIL = "studio-load-failed:Q4"
 _lm_instances = {LM_STUDIO_FIXTURE: LM_STUDIO_FIXTURE, LM_STUDIO_COLD: None, LM_STUDIO_FAIL: None}
 _lm_load_calls = []
+_lm_cold_timeouts = []
 _fixture_store = TemporaryDirectory(prefix="demo-model-fixture-")
 root = Path(_fixture_store.name)
 (root / "blobs").mkdir()
@@ -55,6 +57,11 @@ def fixture_model_http(host,port,path,data=None,*,timeout=1):
         if path == "/v1/chat/completions":
             name = data["model"]
             if name in _lm_instances.values():
+                if name == LM_STUDIO_INSTANCE:
+                    _lm_cold_timeouts.append(timeout)
+                    sleep(min(4, timeout))
+                    if timeout < 4:
+                        return {}
                 content = data["messages"][-1]["content"]
                 return {"model": name, "choices": [{"message": {"content": name + "：" + content}}]}
         return {}
@@ -87,3 +94,8 @@ def drop_fixture_model():
 @app.get("/__fixture/models/lm-load-calls")
 def fixture_lm_load_calls():
     return _lm_load_calls
+
+
+@app.get("/__fixture/models/lm-cold-timeouts")
+def fixture_lm_cold_timeouts():
+    return _lm_cold_timeouts

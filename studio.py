@@ -731,7 +731,7 @@ CHAT_SWITCH_SCRIPT="""
    status.textContent=anyReady?'':'沒有可用模型，無法生成回答';
  }
  refresh();
- async function checkCatalog(){
+ async function checkCatalog(updatedCatalog){
    if(!recheck||!rows||checking||chatting)return;
    checking=true;recheck.disabled=true;select.disabled=true;
    const prior=select.value;
@@ -741,9 +741,13 @@ CHAT_SWITCH_SCRIPT="""
    const states={available:'探測成功，可選用',installed:'已安裝、未載入',offline:'本機服務未連線',
        unverified:'未驗證能力',probe_failed:'已載入，但探測未通過',loaded:'已載入，未探測'};
    try{
-     const r=await fetch('/models/catalog',{cache:'no-store'});
-     if(!r.ok)throw Error();
-     const payload=await r.json();if(!Array.isArray(payload.models))throw Error();
+     let payload=updatedCatalog;
+     if(!payload){
+       const r=await fetch('/models/catalog',{cache:'no-store'});
+       if(!r.ok)throw Error();
+       payload=await r.json();
+     }
+     if(!Array.isArray(payload.models))throw Error();
      const candidate=payload.models.filter(x=>x&&typeof x.id==='string'&&/^(ollama|lmstudio):/.test(x.id)
        &&typeof x.label==='string'&&typeof x.provider==='string'&&Array.isArray(x.kinds)&&Object.hasOwn(states,x.state));
      const listing=[];activation?.replaceChildren();
@@ -764,14 +768,23 @@ CHAT_SWITCH_SCRIPT="""
            if(checking||chatting)return;
            checking=true;load.disabled=true;recheck.disabled=true;
            rows.textContent='正在載入所選模型，可能需要一點時間。';
-           let loaded=false;
+           let ready;
            try{
              const response=await fetch('/models/catalog/probe',{method:'POST',headers:{'X-Demo-Local':'1','Content-Type':'application/json'},
                    body:JSON.stringify({model:x.id})});
-             loaded=response.ok;
+             if(response.ok){
+               const result=await response.json();
+               const next=result.model;
+               if(result.status==='checked'&&next?.state==='available'&&typeof next.id==='string'
+                 &&next.id.split(':')[0]===x.id.split(':')[0]&&next.provider===x.provider
+                 &&typeof next.label==='string'&&Array.isArray(next.kinds)&&next.kinds.includes('chat'))ready=next;
+             }
            }catch{}
            finally{checking=false;load.disabled=false;recheck.disabled=false;}
-           if(loaded)await checkCatalog();else rows.textContent='所選模型未通過測試，沒有啟用。';
+           // Repaint this one confirmed row without immediately re-probing it.
+           if(ready)await checkCatalog({...payload,models:candidate
+             .filter(item=>item.id!==ready.id||item.id===x.id).map(item=>item.id===x.id?ready:item)});
+           else rows.textContent='所選模型未通過測試，沒有啟用。';
          });
          activation.append(load);
        }
@@ -788,7 +801,7 @@ CHAT_SWITCH_SCRIPT="""
    }catch{rows.textContent='無法讀取本地模型清單；這次不沿用先前探測狀態。';}
    finally{checking=false;recheck.disabled=false;select.disabled=false;if(!chatting)refresh();}
  }
- if(recheck){recheck.addEventListener('click',checkCatalog);void checkCatalog();}
+ if(recheck){recheck.addEventListener('click',()=>void checkCatalog());void checkCatalog();}
  select.onchange=()=>{try{localStorage.setItem(key,select.value);}catch{}refresh();current.textContent='本次實際使用：尚未生成';};
  form.onsubmit=async(e)=>{
    e.preventDefault();
